@@ -59,6 +59,16 @@ export const BACKDROPS: readonly { id: BackdropId; name: string; swatch: string 
   { id: "studio", name: "Studio", swatch: "linear-gradient(135deg, #cfd6e0, #9aa5b4)" },
 ];
 
+export type CursorHighlightId = "none" | "yellow" | "cyan" | "coral" | "mint" | "white";
+export const CURSOR_HIGHLIGHTS: readonly { id: CursorHighlightId; name: string; swatch: string }[] = [
+  { id: "none", name: "Off", swatch: "#27272a" },
+  { id: "yellow", name: "Yellow", swatch: "#facc15" },
+  { id: "cyan", name: "Cyan", swatch: "#38bdf8" },
+  { id: "coral", name: "Coral", swatch: "#fb7185" },
+  { id: "mint", name: "Mint", swatch: "#34d399" },
+  { id: "white", name: "White", swatch: "#ffffff" },
+];
+
 export type ShotState = "todo" | "live" | "retake" | "done";
 
 export interface Shot {
@@ -145,6 +155,10 @@ export interface Film {
   backdrop?: BackdropId;
   /** Where Dolly films: foreground, background virtual pointer, or virtual display stage. */
   stageMode?: StageMode;
+  /** Optional cursor spotlight halo color ("none" disables highlight). */
+  cursorHighlight?: CursorHighlightId;
+  /** Show on-screen keycap badges when keyboard shortcuts or typing are used. */
+  showKeystrokes?: boolean;
   paused: boolean;
   /** The person took the mouse and keyboard back. */
   heldByYou: boolean;

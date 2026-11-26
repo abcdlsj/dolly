@@ -244,12 +244,17 @@ describe("events", () => {
     await run(["record", "61527", "frames", "6"], ctx);
     await ctx.sleep(1500);
     await run(["click", "840,520", "--ms", "0"], ctx);
+    await run(["key", "cmd+k"], ctx);
+    await run(["type", "wbi"], ctx);
     await run(["front"], ctx); // not an input verb: not logged
-    expect(await run(["events", "status"], ctx)).toMatchObject({ running: true, count: 2 });
+    expect(await run(["events", "status"], ctx)).toMatchObject({ running: true, count: 4 });
     const out = await run(["events", "stop"], ctx);
-    expect(out).toMatchObject({ ok: true, count: 2, origin: 1_700_000_000_000, frame: [200, 120, 1280, 800] });
-    expect(out.beats).toEqual([{ verb: "click", at: 1.5, until: 1.5, screen: [840, 520], point: [0.5, 0.5] }]);
-    expect(readFileSync(log, "utf8").trim().split("\n").length).toBe(2);
+    expect(out).toMatchObject({ ok: true, count: 4, origin: 1_700_000_000_000, frame: [200, 120, 1280, 800] });
+    expect((out.beats as unknown[])[0]).toEqual({ verb: "click", at: 1.5, until: 1.5, screen: [840, 520], point: [0.5, 0.5] });
+    const lines = readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    expect(lines).toHaveLength(4);
+    expect(lines[2]).toMatchObject({ verb: "key", key: 40, modifiers: ["cmd"] });
+    expect(lines[3]).toMatchObject({ verb: "type", characters: 3, text: "wbi" });
     expect(await run(["events", "stop"], ctx)).toMatchObject({ ok: false, code: 5 });
   });
 });

@@ -176,7 +176,7 @@ describe.skipIf(!HAS_FFMPEG)("render", () => {
     expect(existsSync(strip)).toBe(true);
   }, 60_000);
 
-  test("backdrop framing renders rounded corners, shadow, gradient and virtual cursor from events log", () => {
+  test("backdrop framing renders rounded corners, shadow, gradient, highlighted cursor and keystroke HUD", () => {
     const take = path("framed-take.mp4");
     makeTake(take, [1600, 1000], [0.5, 0.5], 2);
     const eventsFile = path("framed-events.jsonl");
@@ -184,7 +184,9 @@ describe.skipIf(!HAS_FFMPEG)("render", () => {
       eventsFile,
       [
         JSON.stringify({ verb: "capture", t: 1000, window: 1, file: take, frame: [100, 100, 800, 500] }),
-        JSON.stringify({ verb: "hover", t: 1200, end: 1800, to: { x: 300, y: 250 } }),
+        JSON.stringify({ verb: "hover", t: 1150, end: 1500, to: { x: 300, y: 250 } }),
+        JSON.stringify({ verb: "key", t: 1200, end: 1220, key: 40, modifiers: ["cmd"] }),
+        JSON.stringify({ verb: "type", t: 1850, end: 2050, characters: 3, text: "wbi" }),
         JSON.stringify({ verb: "click", t: 2100, end: 2400, to: { x: 600, y: 400 } }),
       ].join("\n") + "\n",
     );
@@ -192,11 +194,13 @@ describe.skipIf(!HAS_FFMPEG)("render", () => {
     const { json } = run(
       "--input", take, "--out", out,
       "--backdrop", "ocean", "--padding", "64", "--radius", "16", "--shadow",
-      "--cursor-log", eventsFile,
+      "--cursor-log", eventsFile, "--cursor-highlight", "yellow",
       "--keys", "0:1.0", "1.6:1.15:0.5:0.5",
     );
     expect(json.ok).toBe(true);
     expect(json.output).toEqual([1920, 1080]);
+    expect(json.cursorHighlight).toBe("#facc15");
+    expect(json.keystrokes).toBe(2);
     expect(existsSync(out)).toBe(true);
     const info = stream(out);
     expect([info.width, info.height]).toEqual([1920, 1080]);

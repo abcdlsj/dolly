@@ -234,7 +234,7 @@ export const key = verb({
     await play(ctx, keySteps(code, modifiers), target);
     return { key: code, ...(modifiers.length ? { modifiers } : {}) };
   },
-  log: ({ code }) => ({ key: code }),
+  log: ({ code, modifiers }) => ({ key: code, ...(modifiers.length ? { modifiers } : {}) }),
 });
 
 export const type = verb({
@@ -247,7 +247,7 @@ export const type = verb({
     await play(ctx, [{ ms: 0, type: "text", text }], target);
     return { characters: [...text].length };
   },
-  log: ({ text }) => ({ characters: [...text].length }),
+  log: ({ text }) => ({ characters: [...text].length, ...(text ? { text: text.slice(0, 64) } : {}) }),
 });
 
 /** Virtual key codes of the modifier keys, left side (macOS numbering, which drivers translate). */

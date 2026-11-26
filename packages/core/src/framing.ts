@@ -2,8 +2,10 @@
 // promo renders: custom gradient/solid/image backdrops, rounded corners, drop
 // shadow, outer padding, and eased virtual cursor trajectories from event logs.
 
+import type { Modifier } from "@dolly/protocol";
 import { UsageError, type Size } from "./geometry.ts";
 import type { LogEntry } from "./events.ts";
+import { formatKeyChord } from "./gestures.ts";
 
 export interface GradientBackdrop {
   kind: "gradient";
@@ -179,6 +181,109 @@ export function cursorAxisExpression(points: readonly { t: number; v: number }[]
     expr = `if(lt(t,${b.t.toFixed(3)}),${seg},${expr})`;
   }
   return expr;
+}
+
+export interface CursorHighlight {
+  /** Highlight halo RGB hex color (e.g. "#facc15"). */
+  color: string;
+  /** Halo radius in output pixels. */
+  radius: number;
+  /** Halo base opacity (0..1). */
+  opacity: number;
+}
+
+export const CURSOR_HIGHLIGHT_PRESETS: Record<string, string> = {
+  yellow: "#facc15",
+  amber: "#f59e0b",
+  cyan: "#38bdf8",
+  blue: "#60a5fa",
+  coral: "#fb7185",
+  red: "#f87171",
+  mint: "#34d399",
+  green: "#4ade80",
+  purple: "#a78bfa",
+  violet: "#c084fc",
+  white: "#ffffff",
+};
+
+/**
+ * Parses a cursor highlight spec:
+ * - `false` / `"none"` / `"off"` / `"false"` -> null (disabled)
+ * - `true` / `"on"` / `"true"` -> default vivid yellow spotlight (`#facc15`)
+ * - preset name (`yellow`, `cyan`, `coral`, `mint`, `purple`, `white`, ...)
+ * - `#RRGGBB` or `0xRRGGBB` hex color
+ */
+export function parseCursorHighlight(spec: string | boolean | undefined | null): CursorHighlight | null {
+  if (spec === undefined || spec === null || spec === false) return null;
+  if (spec === true) return { color: CURSOR_HIGHLIGHT_PRESETS.yellow!, radius: 24, opacity: 0.42 };
+  const trimmed = spec.trim();
+  if (!trimmed) return null;
+  const lower = trimmed.toLowerCase();
+  if (lower === "none" || lower === "off" || lower === "false") return null;
+  if (lower === "on" || lower === "true") return { color: CURSOR_HIGHLIGHT_PRESETS.yellow!, radius: 24, opacity: 0.42 };
+  if (Object.hasOwn(CURSOR_HIGHLIGHT_PRESETS, lower)) {
+    return { color: CURSOR_HIGHLIGHT_PRESETS[lower]!, radius: 24, opacity: 0.42 };
+  }
+  const hex = normalizeHex(trimmed.replace(/^0x/i, "#"));
+  if (hex) return { color: hex, radius: 24, opacity: 0.42 };
+  throw new UsageError(
+    `unknown cursor highlight ${JSON.stringify(spec)}; use a preset (${Object.keys(CURSOR_HIGHLIGHT_PRESETS).join(", ")}), #RRGGBB, or off`,
+  );
+}
+
+export interface KeyOverlayEvent {
+  /** Seconds from capture start when the keycap HUD appears. */
+  start: number;
+  /** Seconds from capture start when the keycap HUD disappears. */
+  end: number;
+  /** Individual keycap tokens (e.g. ["⌘", "K"]) for chords, or [text] for typed text. */
+  keys: string[];
+  /** "chord" draws tactile macOS keycaps; "type" draws a sleek typing pill. */
+  kind: "chord" | "type";
+}
+
+const isModifier = (m: unknown): m is Modifier =>
+  m === "cmd" || m === "shift" || m === "alt" || m === "ctrl";
+
+/**
+ * Extracts non-overlapping keystroke HUD overlay events from a take's
+ * `events.jsonl` records (`key` and `type` verbs).
+ */
+export function keyEventsFromEvents(records: readonly LogEntry[]): KeyOverlayEvent[] {
+  const capture = records.find((r) => (r.verb === "capture" || r.verb === "record") && typeof r.t === "number");
+  if (!capture) return [];
+  const origin = capture.t;
+
+  const raw: KeyOverlayEvent[] = [];
+  for (const r of records) {
+    if (r.verb === "key" && typeof r.key === "number") {
+      const start = Math.max(0, (r.t - origin) / 1000);
+      const mods: Modifier[] = Array.isArray(r.modifiers) ? r.modifiers.filter(isModifier) : [];
+      const keys = formatKeyChord(r.key, mods);
+      raw.push({ start: round3(start), end: round3(start + 1.15), keys, kind: "chord" });
+    } else if (r.verb === "type" && typeof r.text === "string" && r.text.trim().length > 0) {
+      const start = Math.max(0, (r.t - origin) / 1000);
+      const endMs = typeof r.end === "number" ? Math.max(r.end, r.t) : r.t;
+      const clean = r.text.replace(/\s+/g, " ").trim();
+      const display = clean.length > 26 ? `${clean.slice(0, 25)}…` : clean;
+      const dur = Math.max(1.2, Math.min(2.6, (endMs - r.t) / 1000 + 0.9 + display.length * 0.04));
+      raw.push({ start: round3(start), end: round3(start + dur), keys: [display], kind: "type" });
+    }
+  }
+
+  raw.sort((a, b) => a.start - b.start);
+
+  // Prevent overlapping HUD badges by trimming each badge right before the next begins.
+  const out: KeyOverlayEvent[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    const cur = { ...raw[i]! };
+    const next = raw[i + 1];
+    if (next && cur.end > next.start - 0.04) {
+      cur.end = round3(Math.max(cur.start + 0.2, next.start - 0.04));
+    }
+    if (cur.end > cur.start + 0.05) out.push(cur);
+  }
+  return out;
 }
 
 function round3(n: number): number {

@@ -38,12 +38,20 @@ export function brief(film: Film, settings: Settings): string {
     : film.stageMode === "background"
       ? "Stage mode: prefer non-stealing background input (`--target <pid>` on clicks/scrolls/keys, `dolly capture --no-cursor`, and `dolly camera --cursor-log <events.jsonl>` to render a smooth virtual cursor in post)."
       : "";
+  const pointerLine = film.cursorHighlight && film.cursorHighlight !== "none"
+    ? `Cursor highlight: capture with \`--no-cursor\` and pass \`--cursor-log <events.jsonl> --cursor-highlight ${film.cursorHighlight}\` to \`dolly camera\` so the pointer has a clear luminous halo and click pulse.`
+    : "";
+  const keysLine = film.showKeystrokes === false
+    ? "Keystrokes: pass `--no-keystrokes` to `dolly camera`."
+    : "Keystrokes: always log takes with `dolly events start <events.jsonl>` and pass `--cursor-log <events.jsonl>` (or `--events <events.jsonl> --no-cursor` if capturing the real cursor) to `dolly camera` so keyboard shortcuts and typed text render as on-screen keycap badges.";
   return [
     `Make a ${film.length}-second promo film for the app at ${film.app.path} (${film.app.name}).`,
     `Formats: ${formats.map((format) => `${format.name} ${format.aspect}`).join(", ")}.`,
     `Save final exported MP4 files in ${outDir}/ (e.g. ${formats.map((f) => `${outDir}/${film.app.name.toLowerCase()}-${f.id}.mp4`).join(", ")}) using \`dolly camera\` and \`dolly cut\`.`,
     backdropLine,
     stageLine,
+    pointerLine,
+    keysLine,
     film.notes ? `Notes from the person: ${film.notes}` : "",
     film.privateCopy ? "Launch it with `dolly launch --isolated`, so the person's own data is never opened." : "Launch the app as it is: the person chose their own copy, so their data and accounts are there. Do not create, delete or rename anything they would miss.",
     film.privateCopy ? "A private copy starts empty. If it cannot get past setup, onboarding or a login, ask the person with `ask` — never switch to their own copy on your own." : "",

@@ -1,7 +1,7 @@
 // The one place Studio's state lives. Screens read it and call actions; the
 // director (fake or pi) listens for what the person asked and writes back.
 
-import { DEFAULT_SETTINGS, type AskLevel, type BackdropId, type Film, type FormatId, type Length, type Question, type Settings, type Shot, type StageMode } from "./types.ts";
+import { DEFAULT_SETTINGS, type AskLevel, type BackdropId, type CursorHighlightId, type Film, type FormatId, type Length, type Question, type Settings, type Shot, type StageMode } from "./types.ts";
 
 export type Request =
   | { type: "start"; filmId: string }
@@ -24,6 +24,8 @@ export interface NewFilm {
   privateCopy?: boolean;
   backdrop?: BackdropId;
   stageMode?: StageMode;
+  cursorHighlight?: CursorHighlightId;
+  showKeystrokes?: boolean;
 }
 
 export interface Snapshot {
@@ -127,6 +129,8 @@ export class Store {
       privateCopy: input.privateCopy ?? this.settingsValue.privateCopy,
       ...(input.backdrop ? { backdrop: input.backdrop } : {}),
       ...(input.stageMode ? { stageMode: input.stageMode } : {}),
+      ...(input.cursorHighlight ? { cursorHighlight: input.cursorHighlight } : {}),
+      ...(input.showKeystrokes !== undefined ? { showKeystrokes: input.showKeystrokes } : {}),
       frame: null,
       outputs: [],
       paused: false,

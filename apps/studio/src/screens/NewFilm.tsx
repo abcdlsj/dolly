@@ -2,7 +2,7 @@
 // button. Everything has a default, so ⌘↩ alone makes a film.
 
 import { useEffect, useRef, useState } from "react";
-import { ASK_LEVELS, BACKDROPS, FORMATS, LENGTHS, STAGE_MODES, type AppRef, type AskLevel, type BackdropId, type FormatId, type Length, type StageMode } from "../model/types.ts";
+import { ASK_LEVELS, BACKDROPS, CURSOR_HIGHLIGHTS, FORMATS, LENGTHS, STAGE_MODES, type AppRef, type AskLevel, type BackdropId, type CursorHighlightId, type FormatId, type Length, type StageMode } from "../model/types.ts";
 import { chooseApp, installedApps, isNative, type InstalledApp } from "../platform.ts";
 import { useSnapshot, useStudio } from "../state.tsx";
 import { Menu, type MenuItem } from "../ui/menu.tsx";
@@ -30,6 +30,8 @@ export function NewFilm({ onClose, onMade }: { onClose: () => void; onMade: (fil
   const [privateCopy, setPrivateCopy] = useState(settings.privateCopy);
   const [backdrop, setBackdrop] = useState<BackdropId>("midnight");
   const [stageMode, setStageMode] = useState<StageMode>("foreground");
+  const [cursorHighlight, setCursorHighlight] = useState<CursorHighlightId>("yellow");
+  const [showKeystrokes, setShowKeystrokes] = useState(true);
   const [notes, setNotes] = useState("");
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const sheet = useRef<HTMLDivElement>(null);
@@ -43,7 +45,7 @@ export function NewFilm({ onClose, onMade }: { onClose: () => void; onMade: (fil
 
   const make = () => {
     if (!app || formats.length === 0) return;
-    onMade(studio.create({ app, formats, length, ask, notes, privateCopy, backdrop, stageMode }));
+    onMade(studio.create({ app, formats, length, ask, notes, privateCopy, backdrop, stageMode, cursorHighlight, showKeystrokes }));
   };
 
   useEffect(() => {
@@ -190,6 +192,32 @@ export function NewFilm({ onClose, onMade }: { onClose: () => void; onMade: (fil
             <span className="mute" style={{ fontSize: 12, lineHeight: 1.45 }}>
               {STAGE_MODES.find((item) => item.id === stageMode)?.detail}
             </span>
+          </div>
+
+          <div className="field" style={{ gap: 10 }}>
+            <span className="caps" id="pointer-keys-label">Cursor highlight &amp; Keystrokes</span>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16, flexWrap: "wrap" }}>
+              <div className="swatches" role="radiogroup" aria-labelledby="pointer-keys-label">
+                {CURSOR_HIGHLIGHTS.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={cursorHighlight === item.id}
+                    className="swatch"
+                    title={`Cursor highlight: ${item.name}`}
+                    onClick={() => setCursorHighlight(item.id)}
+                  >
+                    <span style={{ background: item.swatch }} />
+                    <em>{item.name}</em>
+                  </button>
+                ))}
+              </div>
+              <div className="texttabs" role="radiogroup" aria-label="Show keystrokes" style={{ gap: 16 }}>
+                <button type="button" role="radio" aria-checked={showKeystrokes} onClick={() => setShowKeystrokes(true)}>Show keys</button>
+                <button type="button" role="radio" aria-checked={!showKeystrokes} onClick={() => setShowKeystrokes(false)}>Hide keys</button>
+              </div>
+            </div>
           </div>
 
           <label className="field" style={{ gap: 10 }}>

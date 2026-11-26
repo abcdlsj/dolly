@@ -187,11 +187,14 @@ Dolly supports three optional capabilities for cleaner, less intrusive shoots:
   $ dolly display destroy    # tear down when done
   ```
 - **Non-stealing background pointer (`--target <pid>`)**: pass `--target <pid>` on `move`/`hover`/`click`/`scroll`/`key`/`type` to send events directly to `<pid>` without moving the user's physical cursor or stealing focus (best paired with `dolly capture --no-cursor` + `dolly camera --cursor-log events.jsonl` to render a crisp virtual cursor in post; note macOS native drag-and-drop and menu bar popovers still require foreground `--guard <pid>`).
-- **Screen Studio-style backdrops (`dolly camera --backdrop`)**: frame any recorded window onto a gradient/solid/wallpaper backdrop with rounded corners and soft drop shadow:
+- **Screen Studio-style backdrops, keystroke HUD & cursor highlight (`dolly camera`)**: frame any recorded window onto a gradient/solid/wallpaper backdrop with rounded corners, soft drop shadow, on-screen keyboard keycap badges, and optional cursor highlight halo:
   ```console
-  $ dolly camera --shot shot.json --backdrop ocean --padding 64 --radius 16 --shadow --cursor-log events.jsonl
+  $ dolly camera --shot shot.json --backdrop ocean --padding 64 --radius 16 --shadow \
+      --cursor-log events.jsonl --cursor-highlight yellow
   ```
-  Presets: `midnight`, `slate`, `ocean`, `sunset`, `forest`, `paper`, `studio`, `aurora`, or `grad:#HEX1:#HEX2`, `#HEX`, or an image path.
+  - Backdrops: `midnight`, `slate`, `ocean`, `sunset`, `forest`, `paper`, `studio`, `aurora`, or `grad:#HEX1:#HEX2`, `#HEX`, or an image path.
+  - **Keystroke HUD** (enabled automatically whenever `--cursor-log` / `--events` contains `dolly key` or `dolly type` events; pass `--no-keystrokes` to hide): renders frosted macOS keycap badges (e.g. `[⌘] [K]`, `[Esc]`, `[⌨ query]`) cleanly at bottom-center after camera zoom. If you captured the real system cursor (`dolly capture` without `--no-cursor`) and only want keystroke badges, pass `--events events.jsonl --no-cursor`.
+  - **Cursor highlight** (`--cursor-highlight [yellow|cyan|coral|mint|purple|white|#HEX|off]`): adds a luminous translucent halo ring around the virtual pointer plus a brief click pulse ring on clicks so the cursor reads clearly on both light and dark UIs.
 
 ## Cutting
 
