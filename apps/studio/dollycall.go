@@ -26,11 +26,26 @@ const (
 	dollyTimeout = 30 * time.Second
 )
 
-func (s *Studio) dolly(argv []string) (any, error) {
-	ttl := plainTTL
-	if len(argv) > 0 && argv[0] == "trust" {
-		ttl = trustTTL
+func isTrustCall(argv []string) bool {
+	return len(argv) > 0 && argv[0] == "trust" && !containsArg(argv, "--prompt")
+}
+
+func containsArg(argv []string, target string) bool {
+	for _, a := range argv {
+		if a == target {
+			return true
+		}
 	}
+	return false
+}
+
+func (s *Studio) dolly(argv []string) (any, error) {
+	// Only fold/cache read-only `trust` polls; every other verb (windows,
+	// release, service start, etc.) must execute fresh immediately.
+	if !isTrustCall(argv) {
+		return s.runDolly(argv)
+	}
+	ttl := trustTTL
 	key := strings.Join(argv, "\x00")
 
 	s.mu.Lock()

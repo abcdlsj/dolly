@@ -40,6 +40,25 @@ export const ASK_LEVELS: readonly { id: AskLevel; name: string; detail: string }
 export type Length = 15 | 30 | 60;
 export const LENGTHS: readonly Length[] = [15, 30, 60];
 
+/** Where Dolly films: foreground (real pointer), background (virtual pointer via postToPid), or a virtual display stage. */
+export type StageMode = "foreground" | "background" | "virtual";
+export const STAGE_MODES: readonly { id: StageMode; name: string; detail: string }[] = [
+  { id: "foreground", name: "Foreground", detail: "Full real pointer and drag support in front." },
+  { id: "background", name: "Virtual pointer", detail: "Sends targeted events in the background without moving your mouse, then renders a virtual cursor in post." },
+  { id: "virtual", name: "Virtual display", detail: "Creates an off-screen HiDPI stage display and moves the app there to film." },
+];
+
+export type BackdropId = "none" | "midnight" | "ocean" | "sunset" | "slate" | "paper" | "studio";
+export const BACKDROPS: readonly { id: BackdropId; name: string; swatch: string }[] = [
+  { id: "none", name: "None", swatch: "#1d1d1f" },
+  { id: "midnight", name: "Midnight", swatch: "linear-gradient(135deg, #0f172a, #1e1b4b)" },
+  { id: "ocean", name: "Ocean", swatch: "linear-gradient(135deg, #0c4a6e, #1e3a8a)" },
+  { id: "sunset", name: "Sunset", swatch: "linear-gradient(135deg, #4c1d95, #9d174d)" },
+  { id: "slate", name: "Slate", swatch: "linear-gradient(135deg, #1e293b, #0f172a)" },
+  { id: "paper", name: "Paper", swatch: "linear-gradient(135deg, #f5f5f7, #e4e6ec)" },
+  { id: "studio", name: "Studio", swatch: "linear-gradient(135deg, #cfd6e0, #9aa5b4)" },
+];
+
 export type ShotState = "todo" | "live" | "retake" | "done";
 
 export interface Shot {
@@ -88,6 +107,14 @@ export interface ScreenFound {
   picked: boolean;
 }
 
+export interface ActivityItem {
+  id: string;
+  at: number;
+  kind: "stage" | "tool" | "note" | "error";
+  text: string;
+  status?: "running" | "ok" | "error";
+}
+
 export interface Film {
   id: string;
   app: AppRef;
@@ -114,6 +141,10 @@ export interface Film {
   outputs: string[];
   /** True when the film works in a private copy of the app, false for the person's own. */
   privateCopy: boolean;
+  /** Optional custom presentation backdrop preset ("none" keeps plain window padding). */
+  backdrop?: BackdropId;
+  /** Where Dolly films: foreground, background virtual pointer, or virtual display stage. */
+  stageMode?: StageMode;
   paused: boolean;
   /** The person took the mouse and keyboard back. */
   heldByYou: boolean;
@@ -122,10 +153,12 @@ export interface Film {
   etaMinutes: number | null;
   version: number;
   error: string | null;
+  /** Recent commands and stage updates so the person can see Dolly working live. */
+  log: ActivityItem[];
 }
 
 export interface Settings {
-  provider: "anthropic" | "openai" | "openrouter" | "custom";
+  provider: "pi" | "commandcode" | "anthropic" | "openai" | "openrouter" | "custom";
   model: string;
   /** Only the last four characters; the key itself lives in the system keychain. */
   keyHint: string;

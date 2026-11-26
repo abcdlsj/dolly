@@ -1,7 +1,7 @@
 // The one place Studio's state lives. Screens read it and call actions; the
 // director (fake or pi) listens for what the person asked and writes back.
 
-import { DEFAULT_SETTINGS, type AskLevel, type Film, type FormatId, type Length, type Question, type Settings, type Shot } from "./types.ts";
+import { DEFAULT_SETTINGS, type AskLevel, type BackdropId, type Film, type FormatId, type Length, type Question, type Settings, type Shot, type StageMode } from "./types.ts";
 
 export type Request =
   | { type: "start"; filmId: string }
@@ -22,6 +22,8 @@ export interface NewFilm {
   notes: string;
   /** Whether this film works in a private copy of the app; the default comes from settings. */
   privateCopy?: boolean;
+  backdrop?: BackdropId;
+  stageMode?: StageMode;
 }
 
 export interface Snapshot {
@@ -73,7 +75,7 @@ export class Store {
   load(snapshot: Snapshot): void {
     this.films = snapshot.films.map((film) => {
       // Films made before the choice existed worked in a private copy.
-      const whole: Film = { ...film, privateCopy: film.privateCopy ?? true };
+      const whole: Film = { ...film, privateCopy: film.privateCopy ?? true, log: film.log ?? [] };
       return whole.stage === "ready" || whole.error ? whole : { ...whole, question: null, paused: false, heldByYou: false, error: "Dolly was closed before this film was finished." };
     });
     this.settingsValue = { ...DEFAULT_SETTINGS, ...snapshot.settings };
@@ -123,6 +125,8 @@ export class Store {
       question: null,
       doing: input.privateCopy ? "Opening a private copy of " + input.app.name : "Opening " + input.app.name + " itself",
       privateCopy: input.privateCopy ?? this.settingsValue.privateCopy,
+      ...(input.backdrop ? { backdrop: input.backdrop } : {}),
+      ...(input.stageMode ? { stageMode: input.stageMode } : {}),
       frame: null,
       outputs: [],
       paused: false,
@@ -132,6 +136,7 @@ export class Store {
       etaMinutes: null,
       version: 1,
       error: null,
+      log: [],
     };
     this.films = [film, ...this.films];
     this.changed();
@@ -146,7 +151,7 @@ export class Store {
     this.patch(filmId, {
       stage: "explore", line: "", why: "", alternatives: [], screens: [], shots: [], question: null,
       doing: film.privateCopy ? "Opening a private copy of " + film.app.name : "Opening " + film.app.name + " itself", frame: null, outputs: [], paused: false, heldByYou: false,
-      etaMinutes: null, error: null, finishedAt: null,
+      etaMinutes: null, error: null, finishedAt: null, log: [],
     });
     this.request({ type: "start", filmId });
   }

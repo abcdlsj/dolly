@@ -2,7 +2,7 @@
 // button. Everything has a default, so ⌘↩ alone makes a film.
 
 import { useEffect, useRef, useState } from "react";
-import { ASK_LEVELS, FORMATS, LENGTHS, type AppRef, type AskLevel, type FormatId, type Length } from "../model/types.ts";
+import { ASK_LEVELS, BACKDROPS, FORMATS, LENGTHS, STAGE_MODES, type AppRef, type AskLevel, type BackdropId, type FormatId, type Length, type StageMode } from "../model/types.ts";
 import { chooseApp, installedApps, isNative, type InstalledApp } from "../platform.ts";
 import { useSnapshot, useStudio } from "../state.tsx";
 import { Menu, type MenuItem } from "../ui/menu.tsx";
@@ -28,6 +28,8 @@ export function NewFilm({ onClose, onMade }: { onClose: () => void; onMade: (fil
   const [length, setLength] = useState<Length>(30);
   const [ask, setAsk] = useState<AskLevel>(settings.ask);
   const [privateCopy, setPrivateCopy] = useState(settings.privateCopy);
+  const [backdrop, setBackdrop] = useState<BackdropId>("midnight");
+  const [stageMode, setStageMode] = useState<StageMode>("foreground");
   const [notes, setNotes] = useState("");
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const sheet = useRef<HTMLDivElement>(null);
@@ -41,7 +43,7 @@ export function NewFilm({ onClose, onMade }: { onClose: () => void; onMade: (fil
 
   const make = () => {
     if (!app || formats.length === 0) return;
-    onMade(studio.create({ app, formats, length, ask, notes, privateCopy }));
+    onMade(studio.create({ app, formats, length, ask, notes, privateCopy, backdrop, stageMode }));
   };
 
   useEffect(() => {
@@ -153,6 +155,40 @@ export function NewFilm({ onClose, onMade }: { onClose: () => void; onMade: (fil
               {privateCopy
                 ? "Starts empty, so nothing of yours is touched. An app that needs a login may not get in; Dolly will ask."
                 : "Your real copy, with your accounts and files. Use it for an app that cannot run signed out."}
+            </span>
+          </div>
+
+          <div className="field" style={{ gap: 10 }}>
+            <span className="caps" id="backdrop-label">Backdrop</span>
+            <div className="swatches" role="radiogroup" aria-labelledby="backdrop-label">
+              {BACKDROPS.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={backdrop === item.id}
+                  className="swatch"
+                  title={item.name}
+                  onClick={() => setBackdrop(item.id)}
+                >
+                  <span style={{ background: item.swatch }} />
+                  <em>{item.name}</em>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="field" style={{ gap: 10 }}>
+            <span className="caps" id="stage-label">Stage</span>
+            <div className="texttabs" role="radiogroup" aria-labelledby="stage-label" style={{ gap: 22 }}>
+              {STAGE_MODES.map((item) => (
+                <button key={item.id} type="button" role="radio" aria-checked={stageMode === item.id} onClick={() => setStageMode(item.id)}>
+                  {item.name}
+                </button>
+              ))}
+            </div>
+            <span className="mute" style={{ fontSize: 12, lineHeight: 1.45 }}>
+              {STAGE_MODES.find((item) => item.id === stageMode)?.detail}
             </span>
           </div>
 

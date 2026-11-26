@@ -80,6 +80,11 @@ func (s *Studio) Invoke(command string, args map[string]any) (any, error) {
 	case "reveal":
 		reveal(text(args, "path"))
 		return nil, nil
+	case "open_file":
+		openFile(text(args, "path"))
+		return nil, nil
+	case "pi_status":
+		return piStatus(), nil
 	case "pi_start":
 		return nil, s.agents.start(text(args, "id"), list(args, "args"), text(args, "provider"), text(args, "endpoint"), text(args, "model"))
 	case "pi_send":

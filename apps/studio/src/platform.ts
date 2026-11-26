@@ -96,13 +96,27 @@ export async function keyHint(provider: string): Promise<string> {
   return invoke<string>("secret_hint", { provider });
 }
 
+export interface PiStatus {
+  installed: boolean;
+  ready: boolean;
+  providers: string[];
+  models: string[];
+}
+
+export async function piStatus(): Promise<PiStatus> {
+  if (!isNative) return { installed: false, ready: false, providers: [], models: [] };
+  return invoke<PiStatus>("pi_status").catch(() => ({ installed: false, ready: false, providers: [], models: [] }));
+}
+
 /**
  * True while films are rehearsed by the bundled script instead of being filmed
- * by pi: no shell, the `demo` flag, or no key yet.
+ * by pi: no shell, the `demo` flag, or no key / local pi provider yet.
  */
-export function simulates(settings: { keyHint: string }): boolean {
+export function simulates(settings: { provider?: string; keyHint: string }): boolean {
   const demo = typeof location !== "undefined" && new URLSearchParams(location.search).has("demo");
-  return !isNative || demo || !settings.keyHint;
+  if (!isNative || demo) return true;
+  if (settings.provider === "pi" || settings.provider === "commandcode") return false;
+  return !settings.keyHint;
 }
 
 export async function saveKey(provider: string, key: string): Promise<string> {
@@ -127,13 +141,18 @@ export interface Permissions {
 
 export async function permissions(): Promise<Permissions> {
   if (!isNative) return { screen: true, accessibility: true };
-  const screen = await invoke<boolean>("screen_access").catch(() => false);
+  const studioScreen = await invoke<boolean>("screen_access").catch(() => false);
   try {
-    return { screen, accessibility: await trusted(dolly) };
+    const [accessibility, driverScreenRes] = await Promise.all([
+      trusted(dolly),
+      dolly.run(["trust", "--screen"]).catch(() => ({ ok: false, trusted: studioScreen })),
+    ]);
+    const driverScreen = Boolean(driverScreenRes.ok && (driverScreenRes as { trusted?: unknown }).trusted);
+    return { screen: studioScreen && driverScreen, accessibility };
   } catch (error) {
     // A build without `dolly` next to it cannot answer, and saying "not allowed"
     // would send the person to a System Settings row that will never appear.
-    return { screen, accessibility: false, problem: error instanceof Error ? error.message : String(error) };
+    return { screen: studioScreen, accessibility: false, problem: error instanceof Error ? error.message : String(error) };
   }
 }
 
@@ -141,6 +160,7 @@ export async function permissions(): Promise<Permissions> {
 export function askPermission(kind: keyof Permissions): void {
   if (!isNative) return;
   if (kind === "accessibility") void trusted(dolly, true).catch(() => false);
+  if (kind === "screen") void dolly.run(["trust", "--screen", "--prompt", "--wait", "2"]).catch(() => {});
   void invoke("open_permission_settings", { kind });
 }
 
@@ -164,6 +184,11 @@ export async function installedApps(): Promise<InstalledApp[]> {
 /** Shows a file in Finder (or the system file manager). */
 export function reveal(path: string): void {
   if (isNative) void invoke("reveal", { path });
+}
+
+/** Opens a file in its default macOS app (e.g. QuickTime Player for MP4). */
+export function openFile(path: string): void {
+  if (isNative) void invoke("open_file", { path });
 }
 
 /** The short status next to the menu bar icon, like “3/5”; empty hides it. */

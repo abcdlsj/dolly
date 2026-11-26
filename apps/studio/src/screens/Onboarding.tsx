@@ -37,10 +37,11 @@ export function Onboarding() {
     setEditing(false);
   };
 
+  const hasProvider = settings.provider === "pi" || settings.provider === "commandcode" || !!settings.keyHint;
   const steps = [
     { name: "Screen Recording", detail: "So Dolly can film the app.", done: allowed.screen, action: "Open Settings…", run: () => askPermission("screen") },
     { name: "Accessibility", detail: "So Dolly can click and type in the app it films.", done: allowed.accessibility, action: "Open Settings…", run: () => askPermission("accessibility") },
-    { name: "AI provider", detail: "Optional — a key from Anthropic, OpenAI or another provider. You can add it later in Settings.", done: !!settings.keyHint, action: "Add Key…", run: () => setEditing(true) },
+    { name: "AI provider", detail: "Uses your local pi config (e.g. CommandCode) or an API key. You can change it later in Settings.", done: hasProvider, action: "Add Key…", run: () => setEditing(true) },
   ];
   const current = steps.findIndex((step) => !step.done);
   const ready = current === -1;
@@ -69,7 +70,9 @@ export function Onboarding() {
                 </span>
               </span>
               {step.done ? (
-                <span className="mute" style={{ fontSize: 12 }}>{index === 2 ? `•••• ${settings.keyHint}` : "Allowed"}</span>
+                <span className="mute" style={{ fontSize: 12 }}>
+                  {index === 2 ? (settings.keyHint ? `•••• ${settings.keyHint}` : `pi (${settings.provider})`) : "Allowed"}
+                </span>
               ) : index === 2 && editing ? (
                 <input
                   className="inline"

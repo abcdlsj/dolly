@@ -7,7 +7,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 import { duration, timeline } from "../preview/camera.ts";
 import { etaText, liveShot, shotNumber } from "../model/store.ts";
 import { FORMATS, STAGE_LABEL, STAGES, type Film as FilmData, type FormatId, type Shot } from "../model/types.ts";
-import { reveal, simulates } from "../platform.ts";
+import { fileSrc, isNative, openFile, reveal, simulates } from "../platform.ts";
 import { useNow, useSnapshot, useStudio } from "../state.tsx";
 import { Back, Inspector as InspectorIcon, PauseGlyph, Play, StepChevron } from "../ui/icons.tsx";
 import { clock, Filmstrip, Footage, QuestionLine, useLive } from "../ui/film.tsx";
@@ -15,9 +15,11 @@ import { Menu, type MenuItem } from "../ui/menu.tsx";
 import { filmTitle, money, MOVE_NAME, sentences, shapes } from "../ui/words.ts";
 
 export function Film({ filmId, onBack }: { filmId: string; onBack: () => void }) {
-  const { films, settings } = useSnapshot();
+  const { films } = useSnapshot();
   const film = films.find((item) => item.id === filmId);
-  const [inspector, setInspector] = useState(false);
+  // Keep the inspector open by default while making a film so the person sees
+  // live activity, shots and direction without wondering if Dolly is stuck.
+  const [inspector, setInspector] = useState(true);
 
   useEffect(() => {
     if (!film) onBack();
@@ -208,6 +210,16 @@ function MessageField({ value, onChange, onSend, placeholder, hint }: { value: s
   );
 }
 
+function outputForFormat(film: FilmData, format: FormatId): string | null {
+  if (!film.outputs.length) return null;
+  const spec = FORMATS.find((item) => item.id === format);
+  const match = film.outputs.find((path) => {
+    const low = path.toLowerCase();
+    return low.includes(format) || (spec ? low.includes(spec.shape.toLowerCase()) : false);
+  });
+  return match ?? film.outputs[0] ?? null;
+}
+
 function Ready({ film, inspector, onInspector, onBack }: PageProps) {
   const { settings } = useSnapshot();
   const studio = useStudio();
@@ -215,11 +227,15 @@ function Ready({ film, inspector, onInspector, onBack }: PageProps) {
   const [message, setMessage] = useState("");
   const [format, setFormat] = useState<FormatId>(film.formats[0] ?? "website");
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
-  const player = usePlayer(film);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const activeOutput = isNative && !simulates(settings) ? outputForFormat(film, format) : null;
+  const player = usePlayer(film, videoRef, activeOutput);
   const made = film.finishedAt ? Math.max(1, Math.round((film.finishedAt - film.createdAt) / 60000)) : null;
 
   const exports: MenuItem[] = film.outputs.length
     ? [
+        ...film.outputs.map((path) => ({ label: `Open ${outputName(film, path)}`, run: () => openFile(path) })),
+        "separator",
         ...film.outputs.map((path) => ({ label: `Show ${outputName(film, path)} in Finder`, run: () => reveal(path) })),
       ]
     : [{ label: "No files yet", run: () => {}, disabled: true }];
@@ -263,7 +279,11 @@ function Ready({ film, inspector, onInspector, onBack }: PageProps) {
       <div className="body">
         <div className="column" ref={column}>
           <div style={{ width, display: "flex", flexDirection: "column" }}>
-            <PlayerFrame film={film} width={width} format={format} t={player.t} />
+            {activeOutput ? (
+              <VideoPlayerFrame src={fileSrc(activeOutput)} width={width} videoRef={videoRef} onToggle={player.toggle} />
+            ) : (
+              <PlayerFrame film={film} width={width} format={format} t={player.t} />
+            )}
             <div className="shot-line" style={{ alignItems: "center", gap: 14 }}>
               <button type="button" className="icon-btn" aria-label={player.playing ? "Pause" : "Play"} onClick={player.toggle}>
                 {player.playing ? <PauseGlyph /> : <Play />}
@@ -297,6 +317,23 @@ function Ready({ film, inspector, onInspector, onBack }: PageProps) {
   );
 }
 
+function VideoPlayerFrame({ src, width, videoRef, onToggle }: { src: string; width: number; videoRef: React.RefObject<HTMLVideoElement>; onToggle: () => void }) {
+  const height = Math.round((width * 9) / 16);
+  return (
+    <div className="footage" style={{ width, height, background: "#0b0b0b", boxShadow: "0 1px 2px rgba(0,0,0,0.08), 0 8px 30px rgba(0,0,0,0.08)" }}>
+      <video
+        key={src}
+        ref={videoRef}
+        src={src}
+        playsInline
+        preload="metadata"
+        className="snap"
+        onClick={onToggle}
+      />
+    </div>
+  );
+}
+
 function outputName(film: FilmData, path: string): string {
   const format = FORMATS.find((item) => path.includes(`(${item.id}`) || path.toLowerCase().includes(item.shape.toLowerCase()));
   return format?.shape ?? path.split("/").pop() ?? path;
@@ -322,13 +359,48 @@ function PlayerFrame({ film, width, format, t }: { film: FilmData; width: number
   );
 }
 
-function usePlayer(film: FilmData) {
-  const total = Math.max(duration(film), 0.001);
+function usePlayer(film: FilmData, videoRef: React.RefObject<HTMLVideoElement>, activeOutput: string | null) {
+  const fallbackTotal = Math.max(duration(film), 0.001);
+  const [total, setTotal] = useState(fallbackTotal);
   const [t, setT] = useState(0);
   const [playing, setPlaying] = useState(false);
   const last = useRef<number | null>(null);
+
   useEffect(() => {
-    if (!playing) return;
+    setT(0);
+    setPlaying(false);
+    setTotal(fallbackTotal);
+  }, [activeOutput, fallbackTotal]);
+
+  useEffect(() => {
+    const el = videoRef.current;
+    if (!activeOutput || !el) return;
+    const onMeta = () => {
+      if (Number.isFinite(el.duration) && el.duration > 0) setTotal(el.duration);
+    };
+    const onTime = () => setT(el.currentTime);
+    const onPlay = () => setPlaying(true);
+    const onPause = () => setPlaying(false);
+    const onEnded = () => {
+      setPlaying(false);
+      setT(el.duration || total);
+    };
+    el.addEventListener("loadedmetadata", onMeta);
+    el.addEventListener("timeupdate", onTime);
+    el.addEventListener("play", onPlay);
+    el.addEventListener("pause", onPause);
+    el.addEventListener("ended", onEnded);
+    return () => {
+      el.removeEventListener("loadedmetadata", onMeta);
+      el.removeEventListener("timeupdate", onTime);
+      el.removeEventListener("play", onPlay);
+      el.removeEventListener("pause", onPause);
+      el.removeEventListener("ended", onEnded);
+    };
+  }, [activeOutput, videoRef, total]);
+
+  useEffect(() => {
+    if (activeOutput || !playing) return;
     let frame = 0;
     last.current = null;
     const tick = (now: number) => {
@@ -348,7 +420,29 @@ function usePlayer(film: FilmData) {
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [playing, total]);
+  }, [activeOutput, playing, total]);
+
+  const toggle = () => {
+    const el = videoRef.current;
+    if (activeOutput && el) {
+      if (el.paused) {
+        if (el.ended || el.currentTime >= total - 0.05) el.currentTime = 0;
+        void el.play().catch(() => {});
+      } else {
+        el.pause();
+      }
+      return;
+    }
+    if (!playing && t >= total) setT(0);
+    setPlaying(!playing);
+  };
+
+  const seek = (to: number) => {
+    const clamped = Math.max(0, Math.min(total, to));
+    const el = videoRef.current;
+    if (activeOutput && el) el.currentTime = clamped;
+    setT(clamped);
+  };
 
   useEffect(() => {
     const keys = (event: KeyboardEvent) => {
@@ -360,11 +454,7 @@ function usePlayer(film: FilmData) {
     return () => window.removeEventListener("keydown", keys);
   });
 
-  const toggle = () => {
-    if (!playing && t >= total) setT(0);
-    setPlaying(!playing);
-  };
-  return { t: Math.min(t, total), total, playing, toggle, seek: (to: number) => setT(Math.max(0, Math.min(total, to))) };
+  return { t: Math.min(t, total), total, playing, toggle, seek };
 }
 
 function Scrubber({ t, total, onSeek }: { t: number; total: number; onSeek: (t: number) => void }) {
@@ -466,6 +556,20 @@ function Details({ film }: { film: FilmData }) {
         <Row name="Everything Dolly did">{film.steps} steps</Row>
         <Row name={film.stage === "ready" ? "Cost" : "Cost so far"}>{money(film.cost)}</Row>
       </section>
+
+      {film.log.length > 0 && (
+        <section>
+          <span className="caps">Live activity</span>
+          <ul className="activity">
+            {[...film.log].reverse().slice(0, 20).map((entry) => (
+              <li key={entry.id} className={entry.status ?? "ok"}>
+                <span className="dot" aria-hidden="true" />
+                <span className="text">{entry.text}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
     </aside>
   );
 }

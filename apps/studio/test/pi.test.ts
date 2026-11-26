@@ -63,9 +63,11 @@ describe("pi RPC", () => {
     expect(encode({ type: "abort" })).toBe('{"type":"abort"}\n');
   });
 
-  test("pi gets the skill, the extension, and the model unless it is the recommended one", () => {
+  test("pi gets the skill, the extension, extension tools, and the model unless it is the recommended one", () => {
     const args = piArgs({ skill: "/r/skills/dolly", extension: "/r/agent/studio-extension.ts", sessionDir: "/s/f1", provider: "anthropic", model: "Recommended" });
-    expect(args).toEqual(["--mode", "rpc", "--tools", "read,bash", "--skill", "/r/skills/dolly", "-e", "/r/agent/studio-extension.ts", "--session-dir", "/s/f1", "--provider", "anthropic"]);
+    expect(args).toEqual(["--mode", "rpc", "--tools", "read,bash,film,ask", "--skill", "/r/skills/dolly", "-e", "/r/agent/studio-extension.ts", "--session-dir", "/s/f1", "--provider", "anthropic"]);
+    const localArgs = piArgs({ skill: "/r/skills/dolly", extension: "/r/agent/studio-extension.ts", sessionDir: "/s/f1", provider: "pi", model: "Recommended" });
+    expect(localArgs).not.toContain("--provider");
   });
 });
 
@@ -112,6 +114,7 @@ describe("PiDirector", () => {
     expect(film.screens).toEqual([{ name: "Editor", picked: true }]);
     expect(film.shots.map((shot) => [shot.move, shot.state, shot.take])).toEqual([["drift", "live", 1], ["focus", "todo", 0]]);
     expect(film.steps).toBe(3);
+    expect(film.log.length).toBeGreaterThan(0);
   });
 
   test("an ask becomes the question; the answer goes back as the option's label", async () => {

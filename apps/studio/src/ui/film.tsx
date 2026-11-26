@@ -14,16 +14,29 @@ import { fileSrc, startLive, stopLive } from "../platform.ts";
  */
 export function useLive(app: string, running: boolean): string {
   const [src, setSrc] = useState("");
+  const [ready, setReady] = useState(false);
   useEffect(() => {
     setSrc("");
+    setReady(false);
     if (!running) return;
     let stop = false;
     let timer: ReturnType<typeof setInterval> | undefined;
     void startLive(app).then((frame) => {
       if (!frame || stop) return;
-      const tick = () => setSrc(`${fileSrc(frame.path)}&t=${Date.now()}`);
+      const tick = () => {
+        const next = `${fileSrc(frame.path)}&t=${Date.now()}`;
+        // Preload before swapping so a missing/not-yet-written PNG never flashes a broken image.
+        const probe = new Image();
+        probe.onload = () => {
+          if (!stop) {
+            setReady(true);
+            setSrc(next);
+          }
+        };
+        probe.src = next;
+      };
       tick();
-      timer = setInterval(tick, 500);
+      timer = setInterval(tick, 450);
     });
     return () => {
       stop = true;
@@ -31,7 +44,7 @@ export function useLive(app: string, running: boolean): string {
       void stopLive();
     };
   }, [app, running]);
-  return src;
+  return ready ? src : "";
 }
 
 /** Seconds since mount, looping every `period` seconds; paused when `running` is false. */
@@ -116,6 +129,7 @@ export function Footage({ film, width, height = Math.round((width * 9) / 16), as
     corners = frameRect(viewOf(live, loop));
   }
 
+  const hasRealImage = Boolean(mirror || film.frame);
   return (
     <div className="footage" style={style}>
       <div className="stage" style={stage}>
@@ -132,12 +146,14 @@ export function Footage({ film, width, height = Math.round((width * 9) / 16), as
           <i /><i /><i /><i />
         </div>
       )}
-      {mode === "live" && live && !film.heldByYou && (
+      {mode === "live" && live && !film.heldByYou && !hasRealImage && (
         <div className="pointer" style={{ left: "52%", top: "76%" }} aria-hidden="true"><Cursor /><span>Dolly</span></div>
       )}
-      {rec && live && !film.paused && !film.heldByYou && (
+      {rec && live && !film.paused && !film.heldByYou ? (
         <span className="overlay-tag"><span className="rec-dot" aria-hidden="true" />REC</span>
-      )}
+      ) : mode === "live" && !film.paused && !film.heldByYou && mirror ? (
+        <span className="overlay-tag"><span className="live-dot" aria-hidden="true" />LIVE</span>
+      ) : null}
       {(film.paused || film.heldByYou) && mode === "live" && (
         <span className="overlay-tag">{film.heldByYou ? "You have the controls" : "Paused"}</span>
       )}

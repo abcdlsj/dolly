@@ -8,7 +8,7 @@ import { realClock, type Director } from "./agent/director.ts";
 import { PiDirector } from "./agent/pi.ts";
 import { SimulatedDirector } from "./agent/simulated.ts";
 import { liveShot, shotNumber, Store, type Snapshot } from "./model/store.ts";
-import { channel, dolly, hidePanel, isNative, keyHint, notify, openPanel, quit, route, setTrayTitle, simulates, spawnPi } from "./platform.ts";
+import { channel, dolly, hidePanel, isNative, keyHint, notify, openPanel, piStatus, quit, route, setTrayTitle, simulates, spawnPi } from "./platform.ts";
 import { Film } from "./screens/Film.tsx";
 import { Library } from "./screens/Library.tsx";
 import { NewFilm } from "./screens/NewFilm.tsx";
@@ -33,15 +33,28 @@ function load(store: Store): void {
 
 // The key lives in the keychain, which outlives the web view: a window that
 // starts with empty storage must not go on rehearsing while a key is right
-// there. Switching provider re-asks, since each one has its own entry.
+// there. If no key is saved yet but `pi` already has a configured provider
+// (e.g. CommandCode), adopt it automatically so Studio films for real.
 function adoptKeyHint(store: Store): void {
   let asked = "";
   const adopt = async () => {
     const { provider, keyHint: hint } = store.settings;
+    if (provider === "pi" || provider === "commandcode") return;
     if (hint || provider === asked) return;
     asked = provider;
     const found = await keyHint(provider).catch(() => "");
-    if (found) store.updateSettings({ keyHint: found });
+    if (found) {
+      store.updateSettings({ keyHint: found });
+      return;
+    }
+    const status = await piStatus().catch(() => null);
+    if (status?.ready && !store.settings.keyHint) {
+      const hasCC = status.providers.includes("commandcode");
+      store.updateSettings({
+        provider: hasCC ? "commandcode" : "pi",
+        model: "Recommended",
+      });
+    }
   };
   store.subscribe(() => void adopt());
   void adopt();

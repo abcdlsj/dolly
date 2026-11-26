@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -23,34 +22,42 @@ const (
 type liveView struct {
 	mu     sync.Mutex
 	stop   chan struct{}
+	app    string
 	pid    int
 	window int
 	file   string
 }
 
-// liveStart watches the app at `app` and returns where its frames land.
+// liveStart watches the app at `app` and returns where its frames land. Even if
+// the app is not launched yet, the loop keeps checking and streams frames as
+// soon as a window (normal or menu bar popover) appears.
 func (s *Studio) liveStart(app string) (map[string]any, error) {
 	s.liveStop()
 
-	pids := pidsForApp(app)
-	if len(pids) == 0 {
-		return nil, errors.New("that app is not running")
-	}
-	// An app can be several processes; the one with a window is the one to watch.
-	for _, pid := range pids {
-		window := frontWindow(pid)
-		if window == 0 {
-			continue
+	pid, window := findAppWindow(app)
+	slug := strings.Map(func(r rune) rune {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') {
+			return r
 		}
-		view := &liveView{stop: make(chan struct{}), pid: pid, window: window, file: filepath.Join(os.TempDir(), fmt.Sprintf("dolly-live-%d.png", pid))}
-		s.mu.Lock()
-		s.live = view
-		s.mu.Unlock()
+		return '-'
+	}, filepath.Base(app))
+	file := filepath.Join(os.TempDir(), fmt.Sprintf("dolly-live-%s.png", slug))
+	view := &liveView{stop: make(chan struct{}), app: app, pid: pid, window: window, file: file}
+	s.mu.Lock()
+	s.live = view
+	s.mu.Unlock()
 
-		go view.run(driver{path: driverSocket()})
-		return map[string]any{"pid": pid, "window": window, "path": view.file}, nil
+	go view.run(driver{path: driverSocket()})
+	return map[string]any{"pid": pid, "window": window, "path": view.file}, nil
+}
+
+func findAppWindow(app string) (int, int) {
+	for _, pid := range pidsForApp(app) {
+		if window := frontWindow(pid); window != 0 {
+			return pid, window
+		}
 	}
-	return nil, errors.New("that app has no window on screen")
+	return 0, 0
 }
 
 func (s *Studio) liveStop() {
@@ -80,15 +87,18 @@ func (view *liveView) stopped() bool {
 	}
 }
 
-// run keeps the PNG fresh, and looks for a new window when the app is relaunched.
+// run keeps the PNG fresh, and discovers the window when the app launches or relaunches.
 func (view *liveView) run(d driver) {
 	ticker := time.NewTicker(frameEvery)
 	defer ticker.Stop()
 	for {
-		if _, err := d.call(map[string]any{"op": "still", "window": view.window, "file": view.file, "max": frameMax}); err != nil {
-			// The window can close while the film goes on; a new one is the same app.
-			if window := frontWindow(view.pid); window != 0 {
-				view.window = window
+		if view.window == 0 {
+			view.pid, view.window = findAppWindow(view.app)
+		}
+		if view.window != 0 {
+			if _, err := d.call(map[string]any{"op": "still", "window": view.window, "file": view.file, "max": frameMax}); err != nil {
+				// Window may have closed or app relaunched with a new pid/window.
+				view.pid, view.window = findAppWindow(view.app)
 			}
 		}
 		select {
@@ -99,9 +109,9 @@ func (view *liveView) run(d driver) {
 	}
 }
 
-// pidsForApp finds the processes whose executable is the app's own, which is
-// how a bundle launched long before the film is recognised. The one macOS
-// started without arguments comes first; its helpers follow.
+// pidsForApp finds the processes whose executable is the app's own, handling
+// paths that contain spaces. The one macOS started without arguments comes
+// first; its helpers follow.
 func pidsForApp(app string) []int {
 	app = expand(strings.TrimSuffix(app, "/"))
 	executable, ok := bundleExecutable(app)
@@ -116,38 +126,63 @@ func pidsForApp(app string) []int {
 	}
 	var plain, helpers []int
 	for _, line := range strings.Split(string(out), "\n") {
-		fields := strings.Fields(strings.TrimSpace(line))
-		if len(fields) < 2 || fields[1] != path {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
 			continue
 		}
-		pid, err := strconv.Atoi(fields[0])
+		idx := strings.IndexAny(trimmed, " \t")
+		if idx <= 0 {
+			continue
+		}
+		pid, err := strconv.Atoi(trimmed[:idx])
 		if err != nil {
 			continue
 		}
-		if len(fields) == 2 {
+		cmd := strings.TrimSpace(trimmed[idx+1:])
+		if cmd == path {
 			plain = append(plain, pid)
-		} else {
+		} else if strings.HasPrefix(cmd, path+" ") {
 			helpers = append(helpers, pid)
 		}
 	}
 	return append(plain, helpers...)
 }
 
-// frontWindow is the app's frontmost window on screen, or 0.
+// frontWindow is the app's primary on-screen window (normal layer 0 first,
+// falling back to popovers / floating panels like menu bar apps), or 0.
 func frontWindow(pid int) int {
-	response, err := driver{path: driverSocket()}.call(map[string]any{"op": "windows", "pid": pid, "layer": 0})
+	response, err := driver{path: driverSocket()}.call(map[string]any{"op": "windows", "pid": pid, "layer": nil})
 	if err != nil {
 		return 0
 	}
 	windows, _ := response["windows"].([]any)
+	bestNormalID, bestNormalArea := 0, 0.0
+	bestOverlayID, bestOverlayArea := 0, 0.0
 	for _, entry := range windows {
 		window, _ := entry.(map[string]any)
 		if onScreen, _ := window["onScreen"].(bool); !onScreen {
 			continue
 		}
-		if id, ok := window["id"].(float64); ok {
-			return int(id)
+		idF, ok := window["id"].(float64)
+		if !ok {
+			continue
+		}
+		w, _ := window["width"].(float64)
+		h, _ := window["height"].(float64)
+		area := w * h
+		layer, _ := window["layer"].(float64)
+		if layer == 0 {
+			if area > bestNormalArea {
+				bestNormalArea = area
+				bestNormalID = int(idF)
+			}
+		} else if w >= 40 && h >= 40 && area > bestOverlayArea {
+			bestOverlayArea = area
+			bestOverlayID = int(idF)
 		}
 	}
-	return 0
+	if bestNormalID != 0 {
+		return bestNormalID
+	}
+	return bestOverlayID
 }

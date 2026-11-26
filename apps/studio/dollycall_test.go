@@ -74,7 +74,7 @@ func TestTrustAnswerIsReusedButOtherVerbsAreNot(t *testing.T) {
 	if _, err := studio.dolly([]string{"windows"}); err != nil {
 		t.Fatal(err)
 	}
-	if got := runs.Load(); got != 2 {
-		t.Fatalf("the second windows call reused its answer, want a fresh one (got %d runs)", got)
+	if got := runs.Load(); got != 3 {
+		t.Fatalf("the second windows call reused its answer, want 3 total runs (1 trust + 2 windows), got %d", got)
 	}
 }

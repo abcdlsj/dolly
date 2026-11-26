@@ -10,9 +10,11 @@ import { money } from "../ui/words.ts";
 type Section = "General" | "AI" | "Safety" | "About";
 const SECTIONS: Section[] = ["General", "AI", "Safety", "About"];
 
-const PROVIDERS: { id: SettingsData["provider"]; name: string; models: string[] }[] = [
-  { id: "anthropic", name: "Anthropic", models: ["Recommended", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"] },
-  { id: "openai", name: "OpenAI", models: ["Recommended", "gpt-5", "gpt-5-mini"] },
+const PROVIDERS: { id: SettingsData["provider"]; name: string; models: string[]; usesLocalPi?: boolean }[] = [
+  { id: "commandcode", name: "CommandCode (via pi)", models: ["Recommended", "deepseek/deepseek-v4.1-flash", "google/gemini-3.8-flash", "gpt-5.4", "claude-sonnet-4-6"], usesLocalPi: true },
+  { id: "pi", name: "pi default (local ~/.pi)", models: ["Recommended"], usesLocalPi: true },
+  { id: "anthropic", name: "Anthropic", models: ["Recommended", "claude-sonnet-4-6", "claude-opus-4-7", "claude-haiku-4-5-20251001"] },
+  { id: "openai", name: "OpenAI", models: ["Recommended", "gpt-5.4", "gpt-5.4-mini"] },
   { id: "openrouter", name: "OpenRouter", models: ["Recommended"] },
   { id: "custom", name: "Other (OpenAI-compatible)", models: ["Recommended"] },
 ];
@@ -135,29 +137,36 @@ function AI() {
             <input className="inline" style={{ width: 200 }} placeholder="https://…/v1" value={settings.endpoint} onChange={(event) => studio.updateSettings({ endpoint: event.target.value })} aria-label="Address" />
           </Row>
         )}
-        <Row name="API key" detail="Kept in your system keychain.">
-          {editingKey ? (
-            <input
-              className="inline"
-              type="password"
-              autoFocus
-              style={{ width: 180 }}
-              placeholder="Paste your key"
-              aria-label="API key"
-              value={key}
-              onChange={(event) => setKey(event.target.value)}
-              onBlur={() => void save()}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") void save();
-                if (event.key === "Escape") setEditingKey(false);
-              }}
-            />
-          ) : (
-            <button type="button" className="value" onClick={() => setEditingKey(true)}>
-              {settings.keyHint ? `•••• ${settings.keyHint}` : "Add Key…"}<Chevron />
-            </button>
-          )}
-        </Row>
+        {!provider.usesLocalPi && (
+          <Row name="API key" detail="Kept in your system keychain.">
+            {editingKey ? (
+              <input
+                className="inline"
+                type="password"
+                autoFocus
+                style={{ width: 180 }}
+                placeholder="Paste your key"
+                aria-label="API key"
+                value={key}
+                onChange={(event) => setKey(event.target.value)}
+                onBlur={() => void save()}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") void save();
+                  if (event.key === "Escape") setEditingKey(false);
+                }}
+              />
+            ) : (
+              <button type="button" className="value" onClick={() => setEditingKey(true)}>
+                {settings.keyHint ? `•••• ${settings.keyHint}` : "Add Key…"}<Chevron />
+              </button>
+            )}
+          </Row>
+        )}
+        {provider.usesLocalPi && (
+          <Row name="Credentials" detail="Uses your installed pi configuration (~/.pi).">
+            <span className="mute">Managed by pi</span>
+          </Row>
+        )}
         <Row name="Model" detail="Any model name the provider accepts.">
           <ModelField label="Model" value={settings.model} options={provider.models} onChange={(model) => studio.updateSettings({ model })} />
         </Row>

@@ -70,8 +70,16 @@ export interface PiLaunch {
 }
 
 export function piArgs(launch: PiLaunch): string[] {
-  const args = ["--mode", "rpc", "--tools", "read,bash", "--skill", launch.skill, "-e", launch.extension, "--session-dir", launch.sessionDir];
-  if (launch.provider) args.push("--provider", launch.provider);
+  // Explicitly include extension tools (`film`, `ask`) in the allowlist:
+  // pi's `--tools` filters extension tools too, so omitting them hides them.
+  const args = [
+    "--mode", "rpc",
+    "--tools", "read,bash,film,ask",
+    "--skill", launch.skill,
+    "-e", launch.extension,
+    "--session-dir", launch.sessionDir,
+  ];
+  if (launch.provider && launch.provider !== "pi") args.push("--provider", launch.provider);
   if (launch.model && launch.model !== "Recommended") args.push("--model", launch.model);
   return args;
 }

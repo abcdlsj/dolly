@@ -72,44 +72,52 @@ func (a *agents) start(id string, args []string, provider, endpoint, model strin
 	cmd := exec.Command(pi, args...)
 	cmd.Env = append(os.Environ(), "PATH="+path)
 
-	key, hasKey := secret(provider)
-	switch base := strings.TrimSpace(endpoint); {
-	case base != "" && !hasKey:
-		return errors.New("No key yet")
-	case base != "":
-		// An OpenAI-compatible address is described to pi the way pi describes
-		// any endpoint it does not know: a provider in models.json. It lives in
-		// the app's own agent directory, so the person's ~/.pi stays untouched.
-		chosen := strings.TrimSpace(model)
-		if chosen == "" || chosen == "Recommended" {
-			return errors.New("Set a model for this address")
-		}
-		dir := filepath.Join(appDataDir(), "agent")
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return err
-		}
-		config := map[string]any{
-			"$schema": "https://pi.dev/schemas/models.schema.json",
-			"providers": map[string]any{
-				"dolly": map[string]any{
-					"baseUrl": base,
-					"api":     "openai-completions",
-					"apiKey":  "$DOLLY_API_KEY",
-					"models":  []any{map[string]any{"id": chosen}},
-				},
-			},
-		}
-		body, err := json.MarshalIndent(config, "", "  ")
-		if err != nil {
-			return err
-		}
-		if err := os.WriteFile(filepath.Join(dir, "models.json"), body, 0o644); err != nil {
-			return err
-		}
-		cmd.Env = append(cmd.Env, "PI_CODING_AGENT_DIR="+dir, "DOLLY_API_KEY="+key)
+	// Providers "pi" and "commandcode" use pi's own ~/.pi config directly
+	// (including extensions like CommandCode and vision-capable model metadata).
+	switch provider {
+	case "pi", "commandcode":
+		// Leave PI_CODING_AGENT_DIR unset so pi loads ~/.pi/agent.
 	default:
-		if hasKey {
-			cmd.Env = append(cmd.Env, keyVariable(provider)+"="+key)
+		key, hasKey := secret(provider)
+		switch base := strings.TrimSpace(endpoint); {
+		case base != "" && !hasKey:
+			return errors.New("No key yet")
+		case base != "":
+			// An OpenAI-compatible address is described to pi the way pi describes
+			// any endpoint it does not know: a provider in models.json. It lives in
+			// the app's own agent directory, so the person's ~/.pi stays untouched.
+			chosen := strings.TrimSpace(model)
+			if chosen == "" || chosen == "Recommended" {
+				return errors.New("Set a model for this address")
+			}
+			dir := filepath.Join(appDataDir(), "agent")
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				return err
+			}
+			config := map[string]any{
+				"$schema": "https://pi.dev/schemas/models.schema.json",
+				"providers": map[string]any{
+					"dolly": map[string]any{
+						"baseUrl": base,
+						"api":     "openai-completions",
+						"apiKey":  "$DOLLY_API_KEY",
+						// Declare image input so pi sends dolly screenshots instead of stripping them.
+						"models": []any{map[string]any{"id": chosen, "input": []string{"text", "image"}}},
+					},
+				},
+			}
+			body, err := json.MarshalIndent(config, "", "  ")
+			if err != nil {
+				return err
+			}
+			if err := os.WriteFile(filepath.Join(dir, "models.json"), body, 0o644); err != nil {
+				return err
+			}
+			cmd.Env = append(cmd.Env, "PI_CODING_AGENT_DIR="+dir, "DOLLY_API_KEY="+key)
+		default:
+			if hasKey {
+				cmd.Env = append(cmd.Env, keyVariable(provider)+"="+key)
+			}
 		}
 	}
 
@@ -293,4 +301,44 @@ func agentPaths() (map[string]string, error) {
 		"extension": filepath.Join(resources, "agent", "studio-extension.ts"),
 		"sessions":  sessions,
 	}, nil
+}
+
+// piStatus reports whether `pi` is installed and which local providers/models
+// are already configured (e.g. CommandCode) so Studio can film immediately
+// without asking for a redundant API key.
+func piStatus() map[string]any {
+	path := searchPath()
+	pi := findOnPath(path, "pi")
+	if pi == "" {
+		return map[string]any{"installed": false, "ready": false, "providers": []string{}, "models": []string{}}
+	}
+	cmd := exec.Command(pi, "--list-models")
+	cmd.Env = append(os.Environ(), "PATH="+path)
+	out, err := cmd.Output()
+	if err != nil {
+		return map[string]any{"installed": true, "ready": false, "providers": []string{}, "models": []string{}}
+	}
+	seen := map[string]bool{}
+	providers := []string{}
+	models := []string{}
+	for _, line := range strings.Split(string(out), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 2 || fields[0] == "provider" {
+			continue
+		}
+		p, m := fields[0], fields[1]
+		if !seen[p] {
+			seen[p] = true
+			providers = append(providers, p)
+		}
+		if len(models) < 60 {
+			models = append(models, p+"/"+m)
+		}
+	}
+	return map[string]any{
+		"installed": true,
+		"ready":     len(providers) > 0,
+		"providers": providers,
+		"models":    models,
+	}
 }

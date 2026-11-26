@@ -99,6 +99,7 @@ input:checked + .switch::after { transform: translateX(12px); }
 input:focus-visible + .switch { outline: 2px solid var(--ink); outline-offset: 2px; }
 
 .rec-dot { width: 6px; height: 6px; border-radius: 3px; background: var(--rec); display: inline-block; flex: none; }
+.live-dot { width: 6px; height: 6px; border-radius: 3px; background: #30d158; display: inline-block; flex: none; }
 .wait-dot { width: 6px; height: 6px; border-radius: 3px; box-shadow: inset 0 0 0 1.5px var(--ink); display: inline-block; flex: none; }
 
 /* Footage */
@@ -121,7 +122,17 @@ input:focus-visible + .switch { outline: 2px solid var(--ink); outline-offset: 2
   position: absolute; left: 0; right: 0; bottom: 34px; text-align: center; font-size: 30px; font-weight: 600; letter-spacing: -0.02em;
   color: #fff; text-shadow: 0 1px 12px rgba(0, 0, 0, 0.35);
 }
-.footage img.snap { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.footage img.snap, .footage video.snap { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.tile .frame img.snap { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+
+.inspector .activity { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; max-height: 220px; overflow-y: auto; }
+.inspector .activity li { display: flex; align-items: flex-start; gap: 7px; font-size: 11px; line-height: 1.4; color: var(--ink-2); }
+.inspector .activity li .dot { width: 6px; height: 6px; border-radius: 3px; margin-top: 5px; flex: none; background: #a1a1a6; }
+.inspector .activity li.running .dot { background: #0a84ff; }
+.inspector .activity li.ok .dot { background: #30d158; }
+.inspector .activity li.error .dot { background: var(--rec); }
+.inspector .activity li.error .text { color: var(--rec); }
+.inspector .activity li .text { min-width: 0; overflow-wrap: anywhere; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 
 /* A stand-in app window, drawn when there is no snapshot yet. */
 .mock { position: absolute; left: 9%; top: 10%; width: 82%; height: 84%; border-radius: 8px; background: #fbfaf8; box-shadow: 0 20px 50px rgba(30, 35, 45, 0.28); overflow: hidden; color: #2a2830; }
@@ -234,7 +245,13 @@ input:focus-visible + .switch { outline: 2px solid var(--ink); outline-offset: 2
 .sheet-side .spacer { flex: 1 1 auto; }
 .app-frame { position: relative; width: 252px; height: 158px; }
 .app-frame .win { left: 12%; top: 14%; height: 74%; }
-.sheet-main { flex: 1 1 auto; padding: 28px 32px 22px; display: flex; flex-direction: column; gap: 26px; }
+.sheet-main { flex: 1 1 auto; padding: 24px 32px 20px; display: flex; flex-direction: column; gap: 20px; max-height: calc(100vh - 72px); overflow-y: auto; }
+.swatches { display: flex; flex-wrap: wrap; gap: 10px; }
+.swatch { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 0; border: 0; background: transparent; }
+.swatch span { width: 32px; height: 22px; border-radius: 5px; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.14); }
+.swatch[aria-checked="true"] span { box-shadow: 0 0 0 2px var(--paper), 0 0 0 3.5px var(--ink); }
+.swatch em { font-style: normal; font-size: 11px; color: var(--mute); }
+.swatch[aria-checked="true"] em { color: var(--ink); font-weight: 500; }
 .field { display: flex; flex-direction: column; gap: 14px; }
 .format { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 0; border: 0; background: transparent; text-align: left; }
 .format .shape { display: block; border: 1px dashed #c7c7cc; }

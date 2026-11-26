@@ -5,7 +5,7 @@ import { useMemo, useState } from "react";
 import { liveShot, needsYou, progress, statusLine } from "../model/store.ts";
 import type { Film } from "../model/types.ts";
 import { useSnapshot, useStudio } from "../state.tsx";
-import { openPanel, simulates } from "../platform.ts";
+import { fileSrc, openPanel, simulates } from "../platform.ts";
 import { Gear, Plus, Search } from "../ui/icons.tsx";
 import { Menu, type MenuItem } from "../ui/menu.tsx";
 import { clock } from "../ui/film.tsx";
@@ -111,12 +111,16 @@ function Tile({ film, onOpen, onMenu }: { film: Film; onOpen: () => void; onMenu
       }}
     >
       <span className="frame" style={{ background: film.app.tint }}>
-        <span className={portrait ? "win portrait" : "win"}>
-          <span className="win-bar" />
-          <span className="win-title" />
-          <span className="win-line" style={{ top: "44%", width: "74%" }} />
-          <span className="win-line" style={{ top: "55%", width: "62%" }} />
-        </span>
+        {film.frame ? (
+          <img className="snap" src={fileSrc(film.frame)} alt="" />
+        ) : (
+          <span className={portrait ? "win portrait" : "win"}>
+            <span className="win-bar" />
+            <span className="win-title" />
+            <span className="win-line" style={{ top: "44%", width: "74%" }} />
+            <span className="win-line" style={{ top: "55%", width: "62%" }} />
+          </span>
+        )}
         {ready && <span className="len tabular">{clock(film.length)}</span>}
         {!ready && <span className="bar"><i style={{ width: `${Math.round(progress(film) * 100)}%` }} /></span>}
       </span>

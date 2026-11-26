@@ -62,6 +62,15 @@ func providerCheck(provider, endpoint string) check {
 	}
 	url, header := "", ""
 	switch provider {
+	case "pi", "commandcode":
+		status := piStatus()
+		if ready, _ := status["ready"].(bool); ready {
+			return check{OK: true, MS: 0}
+		}
+		if installed, _ := status["installed"].(bool); !installed {
+			return check{Error: "pi is not installed"}
+		}
+		return check{Error: "No provider configured in pi"}
 	case "openai":
 		url, header = "https://api.openai.com/v1/models", "Authorization: Bearer "+key
 	case "openrouter":
@@ -113,9 +122,21 @@ type installedApp struct {
 	Version string `json:"version"`
 }
 
-// installedApps lists the apps a person could film.
+// installedApps lists installed apps plus any currently running .app bundles
+// (e.g. dev builds or menu bar utilities outside /Applications).
 func installedApps() []installedApp {
+	seen := map[string]bool{}
 	apps := []installedApp{}
+	add := func(path string) {
+		path = filepath.Clean(path)
+		if seen[path] {
+			return
+		}
+		if app, ok := readApp(path); ok {
+			seen[path] = true
+			apps = append(apps, app)
+		}
+	}
 	for _, dir := range []string{"/Applications", filepath.Join(home(), "Applications")} {
 		entries, err := os.ReadDir(dir)
 		if err != nil {
@@ -125,9 +146,20 @@ func installedApps() []installedApp {
 			if !strings.HasSuffix(entry.Name(), ".app") {
 				continue
 			}
-			if app, ok := readApp(filepath.Join(dir, entry.Name())); ok {
-				apps = append(apps, app)
+			add(filepath.Join(dir, entry.Name()))
+		}
+	}
+	if out, err := exec.Command("ps", "-Ao", "command=").Output(); err == nil {
+		for _, line := range strings.Split(string(out), "\n") {
+			idx := strings.Index(line, ".app/Contents/MacOS/")
+			if idx <= 0 {
+				continue
 			}
+			bundle := strings.TrimSpace(line[:idx+4])
+			if strings.HasPrefix(bundle, "/System/") || strings.HasPrefix(bundle, "/Library/") {
+				continue
+			}
+			add(bundle)
 		}
 	}
 	sort.Slice(apps, func(i, j int) bool {
@@ -195,4 +227,9 @@ func readApp(path string) (installedApp, bool) {
 // reveal shows a file in Finder.
 func reveal(path string) {
 	_ = run("open", "-R", expand(path))
+}
+
+// openFile opens a file with its default macOS app (e.g. QuickTime for MP4).
+func openFile(path string) {
+	_ = run("open", expand(path))
 }

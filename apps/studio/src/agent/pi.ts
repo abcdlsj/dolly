@@ -24,21 +24,34 @@ export type Spawn = (film: Film, settings: Settings) => Promise<PiProcess>;
 
 export function brief(film: Film, settings: Settings): string {
   const formats = film.formats.map((id) => FORMATS.find((format) => format.id === id)).filter((format) => format !== undefined);
+  const outDir = `~/Movies/Dolly/${film.app.name}`;
   const asks = {
     stuck: "Only ask when you cannot continue. Decide everything else yourself.",
     key: "Ask at key moments only: real data or accounts, a close call between directions, or a button with side effects. Always give a recommendation and a timeout of 30 to 90 seconds.",
     before: "Before filming, ask which direction to take (no timeout). After that, ask only at key moments, with a timeout.",
   }[film.ask];
+  const backdropLine = film.backdrop && film.backdrop !== "none"
+    ? `Frame every shot on the "${film.backdrop}" backdrop with rounded corners and shadow: pass \`--backdrop ${film.backdrop} --padding 64 --radius 16 --shadow\` to \`dolly camera\`.`
+    : "";
+  const stageLine = film.stageMode === "virtual"
+    ? "Stage mode: create an off-screen virtual display with `dolly display create --width 1920 --height 1080 --scale 2`, move the app window onto that display with `dolly place`, film it there, and call `dolly display destroy` when done."
+    : film.stageMode === "background"
+      ? "Stage mode: prefer non-stealing background input (`--target <pid>` on clicks/scrolls/keys, `dolly capture --no-cursor`, and `dolly camera --cursor-log <events.jsonl>` to render a smooth virtual cursor in post)."
+      : "";
   return [
     `Make a ${film.length}-second promo film for the app at ${film.app.path} (${film.app.name}).`,
     `Formats: ${formats.map((format) => `${format.name} ${format.aspect}`).join(", ")}.`,
+    `Save final exported MP4 files in ${outDir}/ (e.g. ${formats.map((f) => `${outDir}/${film.app.name.toLowerCase()}-${f.id}.mp4`).join(", ")}) using \`dolly camera\` and \`dolly cut\`.`,
+    backdropLine,
+    stageLine,
     film.notes ? `Notes from the person: ${film.notes}` : "",
     film.privateCopy ? "Launch it with `dolly launch --isolated`, so the person's own data is never opened." : "Launch the app as it is: the person chose their own copy, so their data and accounts are there. Do not create, delete or rename anything they would miss.",
     film.privateCopy ? "A private copy starts empty. If it cannot get past setup, onboarding or a login, ask the person with `ask` — never switch to their own copy on your own." : "",
     settings.neverClick.length ? `Never click a control whose label contains any of: ${settings.neverClick.join(", ")}. Film something else instead.` : "",
     asks,
+    "If it is a menu bar app (no layer-0 window), use `dolly menubar <pid> --press` to open its popover and `dolly windows --pid <pid> --any-layer` to find the popover window.",
     "Work in stages: explore the app, settle one direction, write the shot list, film each shot, then cut every format.",
-    "Report each step with the `film` tool in plain words. The person reads only what you send through `film` and `ask`.",
+    "Report each step with the `film` tool in plain words (including `frame` after key `dolly snap` shots and `outputs` with full MP4 paths when `stage: \"ready\"`). The person reads only what you send through `film` and `ask`.",
   ].filter(Boolean).join("\n");
 }
 
@@ -169,12 +182,35 @@ export class PiDirector implements Director {
           // dolly doing right now": `dolly hover 640,420 --guard 4711`.
           const command = String((event.args as { command?: unknown }).command ?? "").trim();
           const line = command.split("\n").map((part) => part.trim()).find(Boolean) ?? "";
-          if (line) this.store.patch(filmId, { doing: line.length > 140 ? `${line.slice(0, 137)}…` : line });
-        }
-        else if (event.toolName === "ask") {
+          if (line) {
+            const text = line.length > 140 ? `${line.slice(0, 137)}…` : line;
+            this.store.patch(filmId, (film) => ({
+              doing: text,
+              log: [...film.log, { id: event.toolCallId, at: this.clock.now(), kind: "tool" as const, text, status: "running" as const }].slice(-80),
+            }));
+          }
+        } else if (event.toolName === "read") {
+          const path = String((event.args as { path?: unknown }).path ?? "").trim();
+          if (path) {
+            const label = `Read ${path.split("/").pop() ?? path}`;
+            this.store.patch(filmId, (film) => ({
+              log: [...film.log, { id: event.toolCallId, at: this.clock.now(), kind: "tool" as const, text: label, status: "running" as const }].slice(-80),
+            }));
+          }
+        } else if (event.toolName === "ask") {
           const ask = event.args as unknown as AskParams;
           session.pendingAsks.set(ask.question, ask);
         }
+        break;
+      case "tool_execution_end":
+        this.store.patch(filmId, (film) => {
+          if (!film.log.some((entry) => entry.id === event.toolCallId)) return {};
+          return {
+            log: film.log.map((entry) =>
+              entry.id === event.toolCallId ? { ...entry, status: event.isError ? ("error" as const) : ("ok" as const) } : entry,
+            ),
+          };
+        });
         break;
       case "extension_ui_request":
         if (event.method === "select") {
@@ -239,6 +275,13 @@ export class PiDirector implements Director {
       if (params.frame) change.frame = params.frame;
       if (params.outputs) change.outputs = params.outputs;
       if (change.stage === "ready") change.etaMinutes = null;
+      const summary = params.doing ?? (params.stage ? `Stage: ${params.stage}` : params.screen ? `Explored ${params.screen}` : "");
+      if (summary) {
+        change.log = [
+          ...film.log,
+          { id: `film-${this.clock.now()}-${film.log.length}`, at: this.clock.now(), kind: "stage" as const, text: summary, status: "ok" as const },
+        ].slice(-80);
+      }
       return change;
     });
   }
