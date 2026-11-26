@@ -25,7 +25,10 @@ enum Service {
 
     /// Serves requests side by side, so a capture can run while the same
     /// agent drives the take; `Ops` keeps the input ops in single file.
+    /// Runs `RunLoop.main` on the main thread so AppKit/NSWorkspace state
+    /// stays live instead of freezing at startup.
     static func serve(path: String) throws -> Never {
+        signal(SIGPIPE, SIG_IGN)
         try FileManager.default.createDirectory(
             at: URL(fileURLWithPath: path).deletingLastPathComponent(),
             withIntermediateDirectories: true
@@ -47,19 +50,24 @@ enum Service {
         let bound = withUnsafePointer(to: &address) { pointer in
             pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(listener, $0, size) }
         }
-        guard bound == 0, listen(listener, 8) == 0 else {
+        guard bound == 0, listen(listener, 16) == 0 else {
             throw Failure("cannot listen on \(path)", code: .failed)
         }
 
-        let queue = DispatchQueue(label: "dolly.driver", attributes: .concurrent)
-        while true {
-            let client = accept(listener, nil, nil)
-            guard client >= 0 else { continue }
-            queue.async {
-                if let line = readLine(client) { writeLine(client, Ops.handle(line)) }
-                close(client)
+        let acceptQueue = DispatchQueue(label: "dolly.driver.accept")
+        let workerQueue = DispatchQueue(label: "dolly.driver", attributes: .concurrent)
+        acceptQueue.async {
+            while true {
+                let client = accept(listener, nil, nil)
+                guard client >= 0 else { continue }
+                workerQueue.async {
+                    if let line = readLine(client) { writeLine(client, Ops.handle(line)) }
+                    close(client)
+                }
             }
         }
+        RunLoop.main.run()
+        fatalError("RunLoop.main exited unexpectedly")
     }
 
     static func readLine(_ fd: Int32) -> Data? {

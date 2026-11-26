@@ -55,7 +55,7 @@ enum Ops {
             return ["trusted": Accessibility.trusted(), "waited": waited]
 
         case "front":
-            guard let app = NSWorkspace.shared.frontmostApplication else { throw Failure("no frontmost app") }
+            guard let app = Apps.frontmost() else { throw Failure("no frontmost app") }
             return Apps.describe(app)
 
         case "windows":
@@ -69,7 +69,27 @@ enum Ops {
             return ["x": Double(location.x), "y": Double(location.y)]
 
         case "input":
-            return try Timeline.play(try p.list("steps"))
+            let targetPid: pid_t? = try p.has("target") ? p.pid("target") : nil
+            return try Timeline.play(try p.list("steps"), targetPid: targetPid)
+
+        case "display":
+            let action = (p.raw["action"] as? String) ?? "list"
+            switch action {
+            case "list":
+                return ["displays": VirtualDisplays.list()]
+            case "create":
+                return try VirtualDisplays.create(
+                    name: (p.raw["name"] as? String) ?? "Dolly Stage",
+                    width: Int(p.double("width", 1920)),
+                    height: Int(p.double("height", 1080)),
+                    scale: Int(p.double("scale", 2))
+                )
+            case "destroy":
+                let id: Int? = try p.has("id") ? p.int("id") : nil
+                return VirtualDisplays.destroy(id: id)
+            default:
+                throw Failure("display action wants list, create or destroy", code: .usage)
+            }
 
         case "find":
             let matches = Accessibility.matches(pid: try p.pid(), label: try p.string("label"))
@@ -100,8 +120,16 @@ enum Ops {
 
         case "activate":
             try Accessibility.activate(pid: try p.pid())
-            if let app = NSWorkspace.shared.frontmostApplication { return ["front": Apps.describe(app)] }
+            if let app = Apps.frontmost() { return ["front": Apps.describe(app)] }
             return ["front": NSNull()]
+
+        case "menubar":
+            let pid = try p.pid()
+            let action = (p.raw["action"] as? String) ?? "list"
+            if action == "press" {
+                return try Accessibility.pressMenuBarItem(pid: pid, index: Int(p.double("index", 0)))
+            }
+            return ["items": Accessibility.menuBarItems(pid: pid).json]
 
         case "place":
             try Accessibility.place(pid: try p.pid(), at: CGPoint(x: try p.double("x"), y: try p.double("y")))
@@ -112,7 +140,14 @@ enum Ops {
             return [:]
 
         case "video":
-            return try Capture.video(windowID: try p.int("window"), file: URL(fileURLWithPath: try p.string("file")), seconds: try p.double("seconds"))
+            return try Capture.video(
+                windowID: try p.int("window"),
+                file: URL(fileURLWithPath: try p.string("file")),
+                seconds: try p.double("seconds"),
+                cursor: p.bool("cursor", true),
+                fps: Int(p.double("fps", 60)),
+                readyFile: p.has("ready") ? URL(fileURLWithPath: try p.string("ready")) : nil
+            )
 
         case "frames":
             return try Capture.frames(

@@ -11,9 +11,9 @@ enum Timeline {
     /// `move` or `drag` is dropped when the next step is also a pointer move
     /// that is already due, so a slow event tap never stretches a gesture;
     /// presses, releases and keys always post.
-    static func play(_ raw: [[String: Any]]) throws -> [String: Any] {
+    static func play(_ raw: [[String: Any]], targetPid: pid_t? = nil) throws -> [String: Any] {
         let steps = try raw.map(Step.init).sorted { $0.ms < $1.ms }
-        let poster = Poster()
+        let poster = Poster(targetPid: targetPid)
         let started = Date()
         var posted = 0
         var dropped = 0
@@ -56,14 +56,28 @@ enum Timeline {
 /// server drops them silently, so the CLI checks trust first.
 final class Poster {
     private let source = CGEventSource(stateID: .hidSystemState)
+    private let targetPid: pid_t?
     private var cursor: CGPoint
     /// AppKit's drag machinery expects each event to carry a new number;
     /// events that all share number 0 are treated as repeats of one gesture.
     private var eventNumber: Int64 = 0
 
-    init() {
+    init(targetPid: pid_t? = nil) {
+        self.targetPid = targetPid
         cursor = CGEvent(source: nil)?.location ?? .zero
-        CGAssociateMouseAndMouseCursorPosition(1)
+        if targetPid == nil {
+            CGAssociateMouseAndMouseCursorPosition(1)
+        }
+    }
+
+    private func dispatch(_ event: CGEvent) {
+        if let pid = targetPid {
+            // Post directly to the target process so the user's physical mouse
+            // cursor and foreground focus stay untouched.
+            event.postToPid(pid)
+        } else {
+            event.post(tap: .cghidEventTap)
+        }
     }
 
     func post(_ step: Timeline.Step) {
@@ -109,7 +123,7 @@ final class Poster {
         event.setIntegerValueField(.mouseEventDeltaX, value: Int64((point.x - cursor.x).rounded()))
         event.setIntegerValueField(.mouseEventDeltaY, value: Int64((point.y - cursor.y).rounded()))
         event.setIntegerValueField(.mouseEventNumber, value: nextNumber())
-        event.post(tap: .cghidEventTap)
+        dispatch(event)
         cursor = point
     }
 
@@ -131,7 +145,7 @@ final class Poster {
         // Modifiers ride on the press itself: a separate chord would type into
         // whatever has focus instead of modifying the click.
         if !flags.isEmpty { event.flags = flags }
-        event.post(tap: .cghidEventTap)
+        dispatch(event)
     }
 
     private func scroll(dy: Int32, dx: Int32, unit: CGScrollEventUnit) {
@@ -143,13 +157,13 @@ final class Poster {
             wheel2: dx,
             wheel3: 0
         ) else { return }
-        event.post(tap: .cghidEventTap)
+        dispatch(event)
     }
 
     private func key(code: CGKeyCode, down: Bool, flags: CGEventFlags) {
         guard let event = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down) else { return }
         event.flags = flags
-        event.post(tap: .cghidEventTap)
+        dispatch(event)
     }
 
     /// Unicode typing, independent of the keyboard layout: every character
@@ -160,7 +174,7 @@ final class Poster {
             for down in [true, false] {
                 guard let event = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: down) else { continue }
                 event.keyboardSetUnicodeString(stringLength: 1, unicodeString: &unit)
-                event.post(tap: .cghidEventTap)
+                dispatch(event)
             }
             usleep(2_000)
         }

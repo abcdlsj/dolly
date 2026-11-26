@@ -1,3 +1,4 @@
+import AppKit
 import ApplicationServices
 import Foundation
 
@@ -35,20 +36,78 @@ enum Accessibility {
         return found
     }
 
-    /// Brings an app forward through accessibility. `NSRunningApplication` and
-    /// System Events both go through LaunchServices, which refuses for a binary
-    /// that is not a registered app bundle; AX activation works for any process
-    /// that has a window.
+    /// Brings an app forward through LaunchServices and Accessibility.
+    /// `NSRunningApplication.activate` handles normal app bundles and Spaces;
+    /// AX activation also handles raw binaries without an app bundle.
     static func activate(pid: pid_t) throws {
+        let activatedByAppKit = NSRunningApplication(processIdentifier: pid)?.activate(options: [.activateIgnoringOtherApps]) ?? false
         let app = AXUIElementCreateApplication(pid)
         let error = AXUIElementSetAttributeValue(
             app,
             kAXFrontmostAttribute as CFString,
             kCFBooleanTrue
         )
-        guard error == .success else {
+        guard error == .success || activatedByAppKit else {
             throw Failure("cannot focus pid \(pid): AXError \(error.rawValue)", code: .failed)
         }
+    }
+
+    /// Status-bar items (NSStatusBar / MenuBarExtra) owned by `pid`.
+    /// Checks `AXExtrasMenuBar` first (where macOS puts right-side status items).
+    static func menuBarItems(pid: pid_t) -> (elements: [AXUIElement], json: [[String: Any]]) {
+        let app = AXUIElementCreateApplication(pid)
+        var found: [AXUIElement] = []
+        var value: CFTypeRef?
+        if AXUIElementCopyAttributeValue(app, "AXExtrasMenuBar" as CFString, &value) == .success,
+           let extras = value {
+            found = children(extras as! AXUIElement)
+        }
+        // Fallback: some LSUIElement apps expose status items on AXMenuBar directly when they have no main menu.
+        if found.isEmpty,
+           AXUIElementCopyAttributeValue(app, kAXMenuBarAttribute as CFString, &value) == .success,
+           let bar = value {
+            let items = children(bar as! AXUIElement).filter { element in
+                guard let rect = frame(element) else { return false }
+                return rect.width > 0 && rect.height > 0 && rect.minX > 200
+            }
+            found = items
+        }
+        var items: [[String: Any]] = []
+        for (index, element) in found.enumerated() {
+            var entry: [String: Any] = ["index": index]
+            if let title = string(element, kAXTitleAttribute) { entry["title"] = title }
+            if let desc = string(element, kAXDescriptionAttribute) { entry["description"] = desc }
+            if let help = string(element, kAXHelpAttribute) { entry["help"] = help }
+            if let rect = frame(element) {
+                entry["frame"] = [Double(rect.minX), Double(rect.minY), Double(rect.width), Double(rect.height)]
+                entry["center"] = [Double(rect.midX), Double(rect.midY)]
+            }
+            items.append(entry)
+        }
+        return (found, items)
+    }
+
+    /// Presses the app's menu bar status item (default index 0) to open its popover/menu.
+    static func pressMenuBarItem(pid: pid_t, index: Int) throws -> [String: Any] {
+        let (elements, items) = menuBarItems(pid: pid)
+        guard index >= 0, index < elements.count else {
+            throw Failure("no menu bar item at index \(index) for pid \(pid) (found \(elements.count))", code: .failed)
+        }
+        let element = elements[index]
+        let result = AXUIElementPerformAction(element, kAXPressAction as CFString)
+        if result != .success {
+            // Some custom NSStatusItem buttons ignore AXPress; fall back to clicking its frame centre.
+            guard let rect = frame(element), rect.width > 0, rect.height > 0 else {
+                throw Failure("press menu bar item \(index) failed with AXError \(result.rawValue)", code: .failed)
+            }
+            let center = CGPoint(x: rect.midX, y: rect.midY)
+            _ = try Timeline.play([
+                ["ms": 0.0, "type": "move", "x": Double(center.x), "y": Double(center.y)],
+                ["ms": 20.0, "type": "down", "button": "left", "clicks": 1, "modifiers": []],
+                ["ms": 60.0, "type": "up", "button": "left", "clicks": 1, "modifiers": []],
+            ])
+        }
+        return ["items": items, "pressed": items[index]]
     }
 
     /// Every control AX exposes under a pid, for aiming a press when the exact
@@ -119,10 +178,18 @@ enum Accessibility {
     static func tree(pid: pid_t, within window: CGRect, depth maxDepth: Int, limit: Int, menus: Bool) -> (nodes: [[String: Any]], truncated: Bool) {
         var nodes: [[String: Any]] = []
         var truncated = false
+        var visited: [AXUIElement] = []
+
+        func alreadyVisited(_ element: AXUIElement) -> Bool {
+            if visited.contains(where: { CFEqual($0, element) }) { return true }
+            visited.append(element)
+            return false
+        }
 
         func visit(_ element: AXUIElement, depth: Int, parent: Int?) {
             guard depth <= maxDepth else { return }
             guard nodes.count < limit else { truncated = true; return }
+            if depth <= 2, alreadyVisited(element) { return }
             let role = string(element, kAXRoleAttribute) ?? ""
             if !menus, role == kAXMenuBarRole as String { return }
 
@@ -159,7 +226,26 @@ enum Accessibility {
             }
         }
 
-        visit(AXUIElementCreateApplication(pid), depth: 0, parent: nil)
+        let app = AXUIElementCreateApplication(pid)
+        // Walk explicit AXWindows / AXFocusedWindow first: menubar popovers and
+        // floating panels often appear in AXWindows even when omitted from AXChildren.
+        var winRef: CFTypeRef?
+        if AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &winRef) == .success,
+           let axWindows = winRef as? [AXUIElement] {
+            for w in axWindows {
+                visit(w, depth: 1, parent: nil)
+                if nodes.count >= limit { truncated = true; break }
+            }
+        }
+        var focusedRef: CFTypeRef?
+        if nodes.count < limit,
+           AXUIElementCopyAttributeValue(app, kAXFocusedWindowAttribute as CFString, &focusedRef) == .success,
+           let focused = focusedRef {
+            visit(focused as! AXUIElement, depth: 1, parent: nil)
+        }
+        if nodes.count < limit {
+            visit(app, depth: 0, parent: nil)
+        }
         return (nodes, truncated)
     }
 

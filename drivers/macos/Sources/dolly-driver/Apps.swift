@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import Foundation
 import Security
 
@@ -7,6 +8,24 @@ import Security
 enum Apps {
     static func describe(_ app: NSRunningApplication) -> [String: Any] {
         ["pid": Int(app.processIdentifier), "name": app.localizedName ?? "", "bundle": app.bundleIdentifier ?? ""]
+    }
+
+    /// The live frontmost application. Queries WindowServer via Accessibility
+    /// first because `NSWorkspace.shared.frontmostApplication` caches its value
+    /// across notifications and can lag or freeze in a daemon process.
+    static func frontmost() -> NSRunningApplication? {
+        let system = AXUIElementCreateSystemWide()
+        var focused: CFTypeRef?
+        if AXUIElementCopyAttributeValue(system, kAXFocusedApplicationAttribute as CFString, &focused) == .success,
+           let element = focused {
+            var pid: pid_t = 0
+            if AXUIElementGetPid(element as! AXUIElement, &pid) == .success,
+               pid > 0,
+               let app = NSRunningApplication(processIdentifier: pid) {
+                return app
+            }
+        }
+        return NSWorkspace.shared.frontmostApplication
     }
 
     /// Opens an app through LaunchServices. `environment` is added to the
