@@ -10,24 +10,31 @@ export function frameOf(window: Window): Frame {
 
 /**
  * The largest on-screen window of an app, the usual target for a film: the
- * window whose frame pointer coordinates are relative to.
+ * window whose frame pointer coordinates are relative to. Prefers normal
+ * windows (layer 0), and falls back to visible popovers / floating panels
+ * (e.g. menu bar apps at layer 25 or 101) when no layer-0 window is on screen.
  */
 export function pickWindow(windows: readonly Window[], pid: number, size?: { width?: number; height?: number }): Window | null {
-  let best: Window | null = null;
+  let normal: Window | null = null;
+  let overlay: Window | null = null;
   for (const window of windows) {
-    if (window.pid !== pid || !window.onScreen || window.layer !== 0) continue;
+    if (window.pid !== pid || !window.onScreen) continue;
     if (size?.width !== undefined && Math.trunc(window.width) !== size.width) continue;
     if (size?.height !== undefined && Math.trunc(window.height) !== size.height) continue;
-    if (!best || window.width * window.height > best.width * best.height) best = window;
+    if (window.layer === 0) {
+      if (!normal || window.width * window.height > normal.width * normal.height) normal = window;
+    } else if (window.width >= 40 && window.height >= 40) {
+      if (!overlay || window.width * window.height > overlay.width * overlay.height) overlay = window;
+    }
   }
-  return best;
+  return normal ?? overlay;
 }
 
 /** The frontmost window under a point, the one a click would land on. `windows` is front to back. */
 export function windowAt(windows: readonly Window[], x: number, y: number): Window | null {
   return (
     windows.find(
-      (w) => w.onScreen && w.layer === 0 && w.width > 1 && x >= w.x && x < w.x + w.width && y >= w.y && y < w.y + w.height,
+      (w) => w.onScreen && w.width > 1 && x >= w.x && x < w.x + w.width && y >= w.y && y < w.y + w.height,
     ) ?? null
   );
 }

@@ -153,4 +153,52 @@ describe.skipIf(!HAS_FFMPEG)("render", () => {
     run("--input", take, "--out", out, "--start", "1", "--keys", "0:1.0", "1:1.2");
     expect(Number(stream(out).nb_read_frames)).toBe(60);
   }, 60_000);
+
+  test("cut assembles multiple clips with bookend fades and a contact sheet", () => {
+    const a = path("cut-a.mp4");
+    const b = path("cut-b.mp4");
+    makeTake(a, [1920, 1080], [0.3, 0.5], 1.5);
+    makeTake(b, [1920, 1080], [0.7, 0.5], 1.5);
+    const out = path("final.mp4");
+    const strip = path("final-strip.jpg");
+    const result = spawnSync(
+      process.execPath,
+      [MAIN, "cut", a, b, "--out", out, "--aspect", "16:9", "--fade", "0.25", "--strip", strip],
+      { encoding: "utf8" },
+    );
+    expect(result.status).toBe(0);
+    const json = JSON.parse(result.stdout);
+    expect(json.ok).toBe(true);
+    expect(json.clips).toBe(2);
+    expect(json.output).toEqual([1920, 1080]);
+    expect(json.duration).toBeGreaterThan(2.8);
+    expect(existsSync(out)).toBe(true);
+    expect(existsSync(strip)).toBe(true);
+  }, 60_000);
+
+  test("backdrop framing renders rounded corners, shadow, gradient and virtual cursor from events log", () => {
+    const take = path("framed-take.mp4");
+    makeTake(take, [1600, 1000], [0.5, 0.5], 2);
+    const eventsFile = path("framed-events.jsonl");
+    writeFileSync(
+      eventsFile,
+      [
+        JSON.stringify({ verb: "capture", t: 1000, window: 1, file: take, frame: [100, 100, 800, 500] }),
+        JSON.stringify({ verb: "hover", t: 1200, end: 1800, to: { x: 300, y: 250 } }),
+        JSON.stringify({ verb: "click", t: 2100, end: 2400, to: { x: 600, y: 400 } }),
+      ].join("\n") + "\n",
+    );
+    const out = path("framed-out.mp4");
+    const { json } = run(
+      "--input", take, "--out", out,
+      "--backdrop", "ocean", "--padding", "64", "--radius", "16", "--shadow",
+      "--cursor-log", eventsFile,
+      "--keys", "0:1.0", "1.6:1.15:0.5:0.5",
+    );
+    expect(json.ok).toBe(true);
+    expect(json.output).toEqual([1920, 1080]);
+    expect(existsSync(out)).toBe(true);
+    const info = stream(out);
+    expect([info.width, info.height]).toEqual([1920, 1080]);
+  }, 60_000);
 });

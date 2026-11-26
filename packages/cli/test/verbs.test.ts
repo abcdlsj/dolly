@@ -112,7 +112,7 @@ describe("pointer", () => {
   });
 
   test("bad input is a usage error before anything is posted", async () => {
-    for (const argv of [["move"], ["move", "a,b"], ["click", "1,1", "--button", "thumb"], ["click", "1,1", "--ease", "wobbly"], ["key", "enter"]]) {
+    for (const argv of [["move"], ["move", "a,b"], ["click", "1,1", "--button", "thumb"], ["click", "1,1", "--ease", "wobbly"], ["key", "notakey"]]) {
       const ctx = fakeContext();
       expect(await run(argv, ctx)).toMatchObject({ ok: false, code: 2 });
       expect(ctx.driver.of("input")).toEqual([]);
@@ -195,6 +195,44 @@ describe("apps and windows", () => {
     expect(await run(["find", "4711", "Groceries"], ctx)).toMatchObject({ count: 1 });
     expect(await run(["focus", "4711"], ctx)).toMatchObject({ ok: true, front: 4711 });
     expect(await run(["quit", "4711", "--force"], ctx)).toMatchObject({ running: false, forced: true });
+  });
+
+  test("menubar lists and presses status bar items, and snap picks popover windows", async () => {
+    const driver = new FakeDriver({
+      windows: [
+        { id: 309, pid: 8504, layer: 101, x: 952, y: 45, width: 372, height: 762, name: "", onScreen: true },
+      ],
+      menubar: [{ index: 0, description: "status menu", frame: [1124, 4, 28, 24], center: [1138, 16] }],
+    });
+    const ctx = fakeContext(driver);
+    expect(await run(["menubar", "8504"], ctx)).toMatchObject({ ok: true, count: 1 });
+    expect(await run(["menubar", "8504", "--press"], ctx)).toMatchObject({ ok: true, window: { id: 309, layer: 101 } });
+    expect(await run(["snap", "--pid", "8504", "/tmp/gauge.png"], ctx)).toMatchObject({ ok: true, window: 309 });
+    expect(await run(["capture", "309", "/tmp/gauge.mp4", "4", "--no-cursor", "--ready", "/tmp/gauge.ready"], ctx)).toMatchObject({ ok: true, window: 309 });
+    expect(driver.of("video")[0]).toMatchObject({ window: 309, cursor: false, fps: 60, ready: "/tmp/gauge.ready" });
+  });
+
+  test("key accepts readable names and chords in addition to virtual key codes", async () => {
+    const ctx = fakeContext();
+    expect(await run(["key", "cmd+k"], ctx)).toMatchObject({ ok: true, key: 40, modifiers: ["cmd"] });
+    expect(await run(["key", "esc"], ctx)).toMatchObject({ ok: true, key: 53 });
+    expect(await run(["key", "cmd+shift+enter"], ctx)).toMatchObject({ ok: true, key: 36, modifiers: ["cmd", "shift"] });
+    expect(await run(["key", "unknownkey"], ctx)).toMatchObject({ ok: false, code: 2 });
+  });
+
+  test("display creates, lists and destroys virtual displays, and --target posts background input", async () => {
+    const ctx = fakeContext();
+    const created = await run(["display", "create", "--width", "1920", "--height", "1080", "--scale", "2", "--name", "Stage"], ctx);
+    expect(created).toMatchObject({ ok: true, display: { name: "Stage", width: 1920, height: 1080, scale: 2, virtual: true } });
+    const listed = await run(["display", "list"], ctx);
+    expect(listed).toMatchObject({ ok: true, count: 2 });
+    const destroyed = await run(["display", "destroy"], ctx);
+    expect(destroyed).toMatchObject({ ok: true, destroyed: 1, count: 1 });
+
+    // Background targeted click skips frontmost guard and forwards target pid to driver.
+    const clickRes = await run(["click", "400,300", "--target", "8314", "--guard", "9999", "--ms", "0"], ctx);
+    expect(clickRes).toMatchObject({ ok: true, clicks: 1 });
+    expect(ctx.driver.of("input")[0]).toMatchObject({ target: 8314 });
   });
 });
 

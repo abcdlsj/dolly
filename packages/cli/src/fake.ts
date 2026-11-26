@@ -4,7 +4,7 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { App, Control, Op, Params, Result, Window } from "@dolly/protocol";
+import type { App, Control, DisplayInfo, MenuBarItem, Op, Params, Result, Window } from "@dolly/protocol";
 import type { Context } from "./context.ts";
 import type { Driver } from "./driver.ts";
 import { EventLog } from "./eventlog.ts";
@@ -16,6 +16,8 @@ export interface FakeScreen {
   windows: Window[];
   pointer: { x: number; y: number };
   controls: Control[];
+  menubar?: MenuBarItem[];
+  displays?: DisplayInfo[];
 }
 
 export const MARGIN: FakeScreen = {
@@ -69,6 +71,30 @@ export class FakeDriver implements Driver {
         for (const step of p.steps) if (step.type === "move" || step.type === "drag") s.pointer = { x: step.x, y: step.y };
         return { posted: p.steps.length, dropped: 0, ms: p.steps.at(-1)?.ms ?? 0 };
       }
+      case "display": {
+        s.displays ??= [{ id: 1, name: "Main Display", x: 0, y: 0, width: 1728, height: 1117, scale: 2, main: true, virtual: false }];
+        if (p.action === "list") return { displays: s.displays };
+        if (p.action === "create") {
+          const nextId = Math.max(...s.displays.map((d) => d.id), 10) + 1;
+          const right = Math.max(...s.displays.map((d) => d.x + d.width), 0);
+          const created: DisplayInfo = {
+            id: nextId,
+            name: p.name ?? "Dolly Stage",
+            x: right,
+            y: 0,
+            width: p.width ?? 1920,
+            height: p.height ?? 1080,
+            scale: p.scale ?? 2,
+            main: false,
+            virtual: true,
+          };
+          s.displays.push(created);
+          return { display: created, displays: s.displays };
+        }
+        const before = s.displays.length;
+        s.displays = s.displays.filter((d) => !d.virtual || (p.id !== undefined && d.id !== p.id));
+        return { destroyed: before - s.displays.length, displays: s.displays };
+      }
       case "find":
       case "press": {
         const label = String(p.label).toLowerCase();
@@ -86,11 +112,20 @@ export class FakeDriver implements Driver {
       case "activate":
         s.front = { ...s.front, pid: p.pid };
         return { front: s.front };
+      case "menubar": {
+        const items = s.menubar ?? [];
+        if (p.action === "press") {
+          const item = items[p.index ?? 0];
+          if (!item) throw new Failure(`no menu bar item at index ${p.index ?? 0}`);
+          return { items, pressed: item };
+        }
+        return { items };
+      }
       case "place":
       case "resize":
         return {};
       case "video":
-        return { started: 1_700_000_000_000, pixels: [2560, 1600] };
+        return { started: 1_700_000_000_000, pixels: [2560, 1600], frames: Math.round(p.seconds * (p.fps ?? 60)), duration: p.seconds };
       case "frames":
         return { started: 1_700_000_000_000, frames: Math.round(p.seconds * 60), seconds: p.seconds };
       case "still":

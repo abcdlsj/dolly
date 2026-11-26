@@ -43,7 +43,7 @@ export async function guardOwner(ctx: Context, owner: number | undefined): Promi
   if (owner === undefined) return;
   const [{ x, y }, { windows }] = await Promise.all([
     ctx.driver.call("pointer", {}),
-    ctx.driver.call("windows", { layer: 0 }),
+    ctx.driver.call("windows", { layer: null }),
   ]);
   const window = windowAt(windows, x, y);
   if (!window) throw new Failure("refused: no window under the pointer", Code.refused);

@@ -13,3 +13,4 @@ export * from "./pointer.ts";
 export * from "./gestures.ts";
 export * from "./windows.ts";
 export * from "./events.ts";
+export * from "./framing.ts";

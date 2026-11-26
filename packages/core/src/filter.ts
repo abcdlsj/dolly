@@ -17,6 +17,7 @@ export function buildFilter(
   ceiling: number,
   fit: Fit = "pad",
   out: Size = HD,
+  bg = "0x0b0b0b",
 ): string {
   const [outW, outH] = out;
   const [canW, canH, offX, offY] = canvas(source, fit, out);
@@ -34,7 +35,7 @@ export function buildFilter(
     // Bring the window into the output aspect first, so the rest of the graph
     // works on a canvas of that shape and never stretches the picture.
     fit === "pad"
-      ? `pad=w=${canW}:h=${canH}:x=${offX}:y=${offY}:color=0x0b0b0b`
+      ? `pad=w=${canW}:h=${canH}:x=${offX}:y=${offY}:color=${bg}`
       : `crop=w=${canW}:h=${canH}:x=${-offX}:y=${-offY}`,
     "setsar=1",
     `scale=w='trunc(${outW}*(${zoom})/2)*2':h='trunc(${outH}*(${zoom})/2)*2':eval=frame:flags=lanczos`,

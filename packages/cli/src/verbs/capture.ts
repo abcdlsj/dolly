@@ -39,17 +39,36 @@ export const record = verb({
 export const capture = verb({
   name: "capture",
   summary: "record one window as video, at the display's frame rate",
-  usage: "dolly capture <windowID> <out.mov> <seconds>",
+  usage: "dolly capture <windowID> <out.mov|out.mp4> <seconds> [--fps 60] [--no-cursor] [--ready file]",
   parse: (args) => ({
     window: args.positionalNumber(0, "a window id"),
     file: args.positionalString(1, "an output file"),
     seconds: args.positionalNumber(2, "a duration"),
+    fps: Math.max(Math.trunc(args.number("fps", 60)), 1),
+    cursor: !args.flag("no-cursor"),
+    ready: args.string("ready"),
   }),
   async run(p, ctx) {
     const window = await windowById(ctx, p.window);
     const file = resolveFile(p.file, ctx.cwd);
-    const result = await ctx.driver.call("video", { window: p.window, file, seconds: p.seconds });
-    return { window: p.window, file, started: result.started, pixels: result.pixels, frame: frameOf(window) };
+    const ready = p.ready ? resolveFile(p.ready, ctx.cwd) : undefined;
+    const result = await ctx.driver.call("video", {
+      window: p.window,
+      file,
+      seconds: p.seconds,
+      cursor: p.cursor,
+      fps: p.fps,
+      ...(ready ? { ready } : {}),
+    });
+    return {
+      window: p.window,
+      file,
+      started: result.started,
+      pixels: result.pixels,
+      ...(result.frames !== undefined ? { frames: result.frames } : {}),
+      ...(result.duration !== undefined ? { duration: result.duration } : {}),
+      frame: frameOf(window),
+    };
   },
   log: (_, result) => ({ t: result.started, window: result.window, file: result.file, frame: result.frame }),
 });

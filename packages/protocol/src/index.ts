@@ -52,6 +52,29 @@ export interface App {
   bundle: string;
 }
 
+/** A physical or virtual macOS display in global screen points. */
+export interface DisplayInfo {
+  id: number;
+  name: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  scale: number;
+  main: boolean;
+  virtual: boolean;
+}
+
+/** A menu bar status item (NSStatusBar / MenuBarExtra) owned by an app. */
+export interface MenuBarItem {
+  index: number;
+  title?: string;
+  description?: string;
+  help?: string;
+  frame?: [x: number, y: number, width: number, height: number];
+  center?: [x: number, y: number];
+}
+
 /** A control as the accessibility tree exposes it, in screen points. */
 export interface Control {
   role: string;
@@ -79,8 +102,13 @@ export interface Ops {
   /** Front to back, as the window server stacks them. `layer: null` lists every layer. */
   windows: { params: { pid?: number; layer?: number | null }; result: { windows: Window[] } };
   pointer: { params: Record<string, never>; result: { x: number; y: number } };
-  /** Plays a timeline and returns once its last step is posted. */
-  input: { params: { steps: InputStep[] }; result: { posted: number; dropped: number; ms: number } };
+  /** Plays a timeline and returns once its last step is posted. With `target`, posts directly to that PID without moving the physical cursor. */
+  input: { params: { steps: InputStep[]; target?: number }; result: { posted: number; dropped: number; ms: number } };
+  /** Lists, creates or destroys virtual displays hosted by the driver service. */
+  display: {
+    params: { action: "list" | "create" | "destroy"; name?: string; width?: number; height?: number; scale?: number; id?: number };
+    result: { displays: DisplayInfo[]; display?: DisplayInfo; destroyed?: number };
+  };
 
   /** Controls whose title, description, help or value equals `label`, case-insensitively. */
   find: { params: { pid: number; label: string }; result: { matches: string[] } };
@@ -94,11 +122,19 @@ export interface Ops {
   };
 
   activate: { params: { pid: number }; result: { front: App | null } };
+  /** Lists or presses an app's menu bar status items (NSStatusBar / MenuBarExtra). */
+  menubar: {
+    params: { pid: number; action?: "list" | "press"; index?: number };
+    result: { items: MenuBarItem[]; pressed?: MenuBarItem };
+  };
   place: { params: { pid: number; x: number; y: number }; result: Record<string, never> };
   resize: { params: { pid: number; width: number; height: number }; result: Record<string, never> };
 
   /** One window as video at the display's frame rate. `started` is epoch ms of the first frame. */
-  video: { params: { window: number; file: string; seconds: number }; result: { started: number; pixels: [number, number] } };
+  video: {
+    params: { window: number; file: string; seconds: number; cursor?: boolean; fps?: number; ready?: string };
+    result: { started: number; pixels: [number, number]; frames?: number; duration?: number };
+  };
   /** Window-only PNG frames named by epoch ms, from `loops` capture loops in parallel. */
   frames: {
     params: { window: number; directory: string; seconds: number; loops: number };
@@ -136,15 +172,15 @@ export type Params<O extends Op> = Ops[O]["params"];
 export type Result<O extends Op> = Ops[O]["result"];
 
 export const OPS = [
-  "trust", "front", "windows", "pointer", "input",
+  "trust", "front", "windows", "pointer", "input", "display",
   "find", "press", "controls", "tree",
-  "activate", "place", "resize",
+  "activate", "menubar", "place", "resize",
   "video", "frames", "still", "stitch",
   "launch", "quit",
 ] as const satisfies readonly Op[];
 
 /** Ops that touch the one pointer, keyboard focus or window layout; a driver runs them one at a time. */
-export const SERIAL_OPS: readonly Op[] = ["input", "press", "activate", "place", "resize"];
+export const SERIAL_OPS: readonly Op[] = ["input", "press", "activate", "menubar", "place", "resize"];
 
 export type Request<O extends Op = Op> = { op: O } & Params<O>;
 export type Response<O extends Op = Op> = ({ ok: true } & Result<O>) | { ok: false; code: Code; error: string };

@@ -30,15 +30,32 @@ own port, own data directory) and film that one.
 ## Exploring an app you have not seen
 
 ```console
-$ dolly launch <App.app|bundle id> --isolated --size 1440,900   # own profile, waits for the window
+$ dolly launch <App.app|bundle id> --isolated --size 1440,900   # own profile, waits for the window (or menu bar item)
 $ dolly snap --pid <pid> look.png                               # read look.png to see the window
 $ dolly tree <pid>                                              # every control: role, title, center, rect
 $ dolly quit <pid>
 ```
 
+### Menu bar apps (LSUIElement / status bar popovers)
+
+Menu bar apps have no layer-0 window until you open their status bar popover:
+
+```console
+$ dolly menubar <pid>                # list status bar items with frame and center
+$ dolly menubar <pid> --press        # open the popover and return its window (id, layer, frame)
+$ dolly windows --pid <pid> --any-layer
+$ dolly snap --pid <pid> popover.png # automatically picks the visible popover
+$ dolly tree <pid>                   # inspects the popover's controls
+```
+
 - Work from `tree`, not from guessing pixels: `center` is the screen point to
   hover or click, `rect` goes straight into a `focus` beat.
-- After every action that should change the window, `snap` again and look.
+- Keep exploration tight: take 1 initial `snap` + 1 `tree` (at most 2–3 exploratory
+  snaps total) to understand the layout, then commit to your shot plan and start
+  recording. Do not take a dozen trial screenshots.
+- Use readable key names and chords with `dolly key` (e.g. `dolly key cmd+k`,
+  `dolly key esc`, `dolly key cmd+enter`, `dolly key down`) — never guess raw
+  numeric keycodes.
 - `snap` reports `scale`; a pixel `(px, py)` in the image is screen point
   `(frame.x + px / scale, frame.y + py / scale)`.
 - `launch` warns when an app is sandboxed: then `--isolated` cannot move its
@@ -46,12 +63,20 @@ $ dolly quit <pid>
 
 ## Recording a take
 
+Prefer `dolly capture` (ScreenCaptureKit + hardware H.264, 60 fps, cursor visible by default, works on any window layer including menu bar popovers). Pass `--ready <file>` and wait for it before posting the first input so the opening hold is never missed:
+
 ```console
-$ dolly record <windowID> /tmp/take 8 --loops 4
+$ rm -f /tmp/take/ready
+$ dolly events start /tmp/take/events.jsonl
+$ dolly capture <windowID> /tmp/take/take.mp4 8 --ready /tmp/take/ready &
+$ while [ ! -f /tmp/take/ready ]; do sleep 0.05; done
+$ sleep 0.35   # clean opening still frame
+$ dolly hover … ; dolly drag … ; …
+$ wait
+$ dolly events stop      # beats: verb, at/until in seconds of the take, point in window fractions
 ```
 
-Frames land as `<millisecond>.png`; four loops reach ~60 fps, enough to slow
-down a moment to a third of its speed afterwards. Plan the take as one pass:
+`dolly record <windowID> /tmp/take 8 --loops 4` is still available when you want timestamped PNG frames. Plan each take cleanly:
 
 | beat | call |
 | --- | --- |
@@ -151,14 +176,36 @@ Rules:
 Check the strip before trusting the move: five frames, evenly spaced, showing
 the start, the travel and the landing.
 
+## Virtual display, background virtual pointer, and presentation backdrops
+
+Dolly supports three optional capabilities for cleaner, less intrusive shoots:
+
+- **Virtual display stage (`dolly display`)**: create an off-screen HiDPI display hosted by the driver service so you can move the app off the main monitor:
+  ```console
+  $ dolly display create --width 1920 --height 1080 --scale 2 --name "Dolly Stage"
+  $ dolly place <pid> <display.x+80>,<display.y+60>
+  $ dolly display destroy    # tear down when done
+  ```
+- **Non-stealing background pointer (`--target <pid>`)**: pass `--target <pid>` on `move`/`hover`/`click`/`scroll`/`key`/`type` to send events directly to `<pid>` without moving the user's physical cursor or stealing focus (best paired with `dolly capture --no-cursor` + `dolly camera --cursor-log events.jsonl` to render a crisp virtual cursor in post; note macOS native drag-and-drop and menu bar popovers still require foreground `--guard <pid>`).
+- **Screen Studio-style backdrops (`dolly camera --backdrop`)**: frame any recorded window onto a gradient/solid/wallpaper backdrop with rounded corners and soft drop shadow:
+  ```console
+  $ dolly camera --shot shot.json --backdrop ocean --padding 64 --radius 16 --shadow --cursor-log events.jsonl
+  ```
+  Presets: `midnight`, `slate`, `ocean`, `sunset`, `forest`, `paper`, `studio`, `aurora`, or `grad:#HEX1:#HEX2`, `#HEX`, or an image path.
+
 ## Cutting
 
-- Convert a take to a clip: `mkclip`-style concat of the timestamped frames at
-  30 fps, optionally slowed (`speed < 1`) so a fast pointer becomes readable.
-- Hard cut between shots; fades only at the very start and the very end.
-- Build a contact sheet of the finished cut (one frame per shot) and look at
-  it: identical adjacent frames mean a shot is missing, a blur means a move is
-  too fast.
+Assemble rendered shot clips into final promo MP4s using `dolly cut` (normalizes size/fps, adds clean bookend fades, enables `+faststart` for instant playback, and writes a contact sheet):
+
+```console
+$ dolly cut shot1.mp4 shot2.mp4 shot3.mp4 \
+    --out ~/Movies/Dolly/<AppName>/promo-landscape.mp4 \
+    --aspect 16:9 --fade 0.35 --strip ~/Movies/Dolly/<AppName>/contact-landscape.jpg
+```
+
+- Hard cuts between shots by default (`--crossfade 0`); fades at the very start and very end (`--fade 0.35`).
+- Always inspect the `--strip` contact sheet with `read` before declaring the film ready: identical adjacent frames mean a shot is missing, a blur means a move is too fast.
+- Save final exported MP4s under `~/Movies/Dolly/<AppName>/` and report their exact paths via `film({ stage: "ready", outputs: [...] })`.
 
 ## Adding a verb
 

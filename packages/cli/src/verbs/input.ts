@@ -9,6 +9,7 @@ import {
   keySteps,
   moveSteps,
   nudgeSteps,
+  parseKeySpec,
   scrollSteps,
   UsageError,
   type PointerEase,
@@ -24,12 +25,19 @@ interface Travel extends Guarded {
   /** Travel time in ms. */
   ms?: number;
   ease?: PointerEase;
+  /** Post directly to this PID without moving the physical system cursor. */
+  target?: number;
 }
 
-function parseTravel(args: Args, fallbackMs = 700): Required<Pick<Travel, "ms" | "ease">> & Guarded {
+function parseTarget(args: Args): { target?: number } {
+  const target = args.number("target");
+  return target === undefined ? {} : { target: Math.trunc(target) };
+}
+
+function parseTravel(args: Args, fallbackMs = 700): Required<Pick<Travel, "ms" | "ease">> & Guarded & { target?: number } {
   const ease = args.string("ease") ?? "inOut";
   if (!isPointerEase(ease)) throw new UsageError(`bad ease ${JSON.stringify(ease)}, want inOut, out, inQuint or linear`);
-  return { ms: Math.max(args.number("ms", fallbackMs), 0), ease, ...parseGuard(args) };
+  return { ms: Math.max(args.number("ms", fallbackMs), 0), ease, ...parseGuard(args), ...parseTarget(args) };
 }
 
 const BUTTONS: Record<string, Button> = { left: "left", right: "right", middle: "middle", center: "middle" };
@@ -52,21 +60,23 @@ function parseModifiers(args: Args): Modifier[] {
   });
 }
 
-async function prepare(ctx: Context, guard: string[] | undefined): Promise<void> {
+async function prepare(ctx: Context, guard: string[] | undefined, target?: number): Promise<void> {
   await requireTrust(ctx);
-  await guardFront(ctx, guard);
+  // Targeted background input (`--target <pid>`) posts directly to that PID
+  // without requiring it to be frontmost.
+  if (target === undefined) await guardFront(ctx, guard);
 }
 
-async function play(ctx: Context, steps: InputStep[]): Promise<number> {
+async function play(ctx: Context, steps: InputStep[], target?: number): Promise<number> {
   const started = ctx.now();
-  if (steps.length) await ctx.driver.call("input", { steps });
+  if (steps.length) await ctx.driver.call("input", { steps, ...(target !== undefined ? { target } : {}) });
   return ctx.now() - started;
 }
 
 /** Travels from wherever the pointer is now, and returns the elapsed ms. */
-async function travelTo(ctx: Context, path: ScreenPoint[], ms: number, ease: PointerEase): Promise<number> {
-  const from = await ctx.driver.call("pointer", {});
-  return play(ctx, moveSteps(from, path, ms, ease));
+async function travelTo(ctx: Context, path: ScreenPoint[], ms: number, ease: PointerEase, target?: number): Promise<number> {
+  const from = target !== undefined ? path[0]! : await ctx.driver.call("pointer", {});
+  return play(ctx, moveSteps(from, path, ms, ease), target);
 }
 
 const points = (path: ScreenPoint[]) => path.map(({ x, y }) => ({ x, y }));
@@ -75,11 +85,11 @@ const last = (path: ScreenPoint[]) => path[path.length - 1]!;
 export const move = verb({
   name: "move",
   summary: "move the pointer to a point",
-  usage: "dolly move <x,y> [--ms 700] [--ease inOut] [--guard app]",
+  usage: "dolly move <x,y> [--ms 700] [--ease inOut] [--guard app] [--target pid]",
   parse: (args) => ({ to: args.positionalPoint(0), ...parseTravel(args) }),
-  async run({ to, ms, ease, guard }, ctx) {
-    await prepare(ctx, guard);
-    return { to: points([to]), ms: await travelTo(ctx, [to], ms, ease) };
+  async run({ to, ms, ease, guard, target }, ctx) {
+    await prepare(ctx, guard, target);
+    return { to: points([to]), ms: await travelTo(ctx, [to], ms, ease, target) };
   },
   log: ({ to }) => ({ to }),
 });
@@ -87,14 +97,14 @@ export const move = verb({
 export const path = verb({
   name: "path",
   summary: "move through several points in one eased travel",
-  usage: "dolly path <x,y> <x,y> ... [--ms 700] [--guard app]",
+  usage: "dolly path <x,y> <x,y> ... [--ms 700] [--guard app] [--target pid]",
   parse(args) {
     if (!args.positional.length) throw new UsageError("expected points as x,y");
     return { points: args.positional.map(requirePoint), ...parseTravel(args) };
   },
-  async run({ points: through, ms, ease, guard }, ctx) {
-    await prepare(ctx, guard);
-    return { to: points(through), ms: await travelTo(ctx, through, ms, ease) };
+  async run({ points: through, ms, ease, guard, target }, ctx) {
+    await prepare(ctx, guard, target);
+    return { to: points(through), ms: await travelTo(ctx, through, ms, ease, target) };
   },
   log: ({ points: through }) => ({ to: last(through) }),
 });
@@ -102,18 +112,18 @@ export const path = verb({
 export const hover = verb({
   name: "hover",
   summary: "move to a point and hold, so hover state settles",
-  usage: "dolly hover <x,y> [--hold 1.2] [--nudge 0] [--ms 700] [--guard app]",
+  usage: "dolly hover <x,y> [--hold 1.2] [--nudge 0] [--ms 700] [--guard app] [--target pid]",
   parse: (args) => ({
     to: args.positionalPoint(0),
     hold: args.number("hold", 1.2),
     nudge: args.number("nudge", 0),
     ...parseTravel(args),
   }),
-  async run({ to, hold, nudge, ms, ease, guard }, ctx) {
-    await prepare(ctx, guard);
-    const from = await ctx.driver.call("pointer", {});
+  async run({ to, hold, nudge, ms, ease, guard, target }, ctx) {
+    await prepare(ctx, guard, target);
+    const from = target !== undefined ? to : await ctx.driver.call("pointer", {});
     const steps = moveSteps(from, [to], ms, ease);
-    const elapsed = await play(ctx, [...steps, ...after(end(steps) + 8, nudgeSteps(to, nudge))]);
+    const elapsed = await play(ctx, [...steps, ...after(end(steps) + 8, nudgeSteps(to, nudge))], target);
     await ctx.sleep(hold * 1000);
     return { to: points([to]), ms: elapsed, held: hold };
   },
@@ -123,7 +133,7 @@ export const hover = verb({
 export const click = verb({
   name: "click",
   summary: "move to a point, press and release",
-  usage: "dolly click <x,y> [--button left|right|middle] [--count 1] [--modifiers cmd,shift] [--hold 0] [--ms 700] [--guard app]",
+  usage: "dolly click <x,y> [--button left|right|middle] [--count 1] [--modifiers cmd,shift] [--hold 0] [--ms 700] [--guard app] [--target pid]",
   parse: (args) => ({
     to: args.positionalPoint(0),
     button: parseButton(args),
@@ -132,11 +142,11 @@ export const click = verb({
     hold: args.number("hold", 0),
     ...parseTravel(args),
   }),
-  async run({ to, button, count, modifiers, hold, ms, ease, guard }, ctx) {
-    await prepare(ctx, guard);
-    const from = await ctx.driver.call("pointer", {});
+  async run({ to, button, count, modifiers, hold, ms, ease, guard, target }, ctx) {
+    await prepare(ctx, guard, target);
+    const from = target !== undefined ? to : await ctx.driver.call("pointer", {});
     const travel = moveSteps(from, [to], ms, ease);
-    const elapsed = await play(ctx, [...travel, ...after(end(travel), clickSteps({ button, count, modifiers }))]);
+    const elapsed = await play(ctx, [...travel, ...after(end(travel), clickSteps({ button, count, modifiers }))], target);
     await ctx.sleep(hold * 1000);
     return { to: points([to]), ms: elapsed, clicks: count };
   },
@@ -147,7 +157,7 @@ export const drag = verb({
   name: "drag",
   summary: "press, travel while held, release (starts real drag sessions)",
   usage:
-    "dolly drag <x,y> <x,y> [--via x,y]... [--ms 900] [--hold 0.6] [--press-hold 0.25] [--settle 0.2] [--approach-ms 450] [--owner pid] [--guard app]",
+    "dolly drag <x,y> <x,y> [--via x,y]... [--ms 900] [--hold 0.6] [--press-hold 0.25] [--settle 0.2] [--approach-ms 450] [--owner pid] [--guard app] [--target pid]",
   parse(args) {
     const from = args.positionalPoint(0);
     // `drag 1,2 3,4` or `drag 1 2 3 4`.
@@ -165,9 +175,9 @@ export const drag = verb({
     };
   },
   async run(p, ctx) {
-    await prepare(ctx, p.guard);
-    await travelTo(ctx, [p.from], p.approachMs, "inOut");
-    await guardOwner(ctx, p.owner);
+    await prepare(ctx, p.guard, p.target);
+    await travelTo(ctx, [p.from], p.approachMs, "inOut", p.target);
+    if (p.target === undefined) await guardOwner(ctx, p.owner);
     await play(
       ctx,
       dragSteps(p.from, p.to, {
@@ -178,6 +188,7 @@ export const drag = verb({
         pressHold: p.pressHold * 1000,
         hold: p.hold * 1000,
       }),
+      p.target,
     );
     return { from: { x: p.from.x, y: p.from.y }, to: { x: p.to.x, y: p.to.y }, ms: p.ms, held: p.hold };
   },
@@ -187,7 +198,7 @@ export const drag = verb({
 export const scroll = verb({
   name: "scroll",
   summary: "scroll the wheel at the current pointer position",
-  usage: "dolly scroll <dy> [dx] [--unit line|pixel] [--times 1] [--interval 0.05] [--guard app]",
+  usage: "dolly scroll <dy> [dx] [--unit line|pixel] [--times 1] [--interval 0.05] [--guard app] [--target pid]",
   parse(args) {
     const unit = args.string("unit") ?? "line";
     if (unit !== "line" && unit !== "pixel") throw new UsageError("--unit wants line or pixel");
@@ -198,11 +209,12 @@ export const scroll = verb({
       times: Math.max(args.number("times", 1), 1),
       interval: args.number("interval", 0.05),
       ...parseGuard(args),
+      ...parseTarget(args),
     };
   },
-  async run({ dy, dx, unit, times, interval, guard }, ctx) {
-    await prepare(ctx, guard);
-    await play(ctx, scrollSteps(dy, dx, unit, times, interval * 1000));
+  async run({ dy, dx, unit, times, interval, guard, target }, ctx) {
+    await prepare(ctx, guard, target);
+    await play(ctx, scrollSteps(dy, dx, unit, times, interval * 1000), target);
     return { dy, dx, times };
   },
   log: () => ({}),
@@ -210,13 +222,17 @@ export const scroll = verb({
 
 export const key = verb({
   name: "key",
-  summary: "press a virtual key code",
-  usage: "dolly key <code> [--modifiers cmd,shift,alt,ctrl] [--guard app]",
-  parse: (args) => ({ code: args.positionalNumber(0, "a virtual key code"), modifiers: parseModifiers(args), ...parseGuard(args) }),
-  async run({ code, modifiers, guard }, ctx) {
-    await prepare(ctx, guard);
-    await play(ctx, keySteps(code, modifiers));
-    return { key: code };
+  summary: "press a named key, chord (e.g. cmd+k, cmd+enter, esc) or virtual key code",
+  usage: "dolly key <name|chord|code> [--modifiers cmd,shift,alt,ctrl] [--guard app] [--target pid]",
+  parse(args) {
+    const raw = args.positionalString(0, "a key name, chord or virtual key code");
+    const { code, modifiers } = parseKeySpec(raw, parseModifiers(args));
+    return { code, modifiers, ...parseGuard(args), ...parseTarget(args) };
+  },
+  async run({ code, modifiers, guard, target }, ctx) {
+    await prepare(ctx, guard, target);
+    await play(ctx, keySteps(code, modifiers), target);
+    return { key: code, ...(modifiers.length ? { modifiers } : {}) };
   },
   log: ({ code }) => ({ key: code }),
 });
@@ -224,11 +240,11 @@ export const key = verb({
 export const type = verb({
   name: "type",
   summary: "type text into the focused control",
-  usage: "dolly type <text> [--guard app]",
-  parse: (args) => ({ text: args.positional.join(" "), ...parseGuard(args) }),
-  async run({ text, guard }, ctx) {
-    await prepare(ctx, guard);
-    await play(ctx, [{ ms: 0, type: "text", text }]);
+  usage: "dolly type <text> [--guard app] [--target pid]",
+  parse: (args) => ({ text: args.positional.join(" "), ...parseGuard(args), ...parseTarget(args) }),
+  async run({ text, guard, target }, ctx) {
+    await prepare(ctx, guard, target);
+    await play(ctx, [{ ms: 0, type: "text", text }], target);
     return { characters: [...text].length };
   },
   log: ({ text }) => ({ characters: [...text].length }),

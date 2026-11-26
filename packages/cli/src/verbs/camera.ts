@@ -8,25 +8,33 @@
 // Planning lives in @dolly/core; this file only reads files and runs ffmpeg.
 
 import { spawnSync } from "node:child_process";
-import { readdirSync, readFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, extname, join } from "node:path";
 import {
   buildFilter,
+  Camera,
+  cursorAxisExpression,
+  cursorTrackFromEvents,
+  framedPlacement,
   parseAspect,
+  parseBackdrop,
   parseKeyframe,
   shotFor,
   UsageError,
   type BeatSpec,
   type Fit,
   type Key,
+  type LogEntry,
   type Size,
 } from "@dolly/core";
+import { CURSOR_HOTSPOT, writeBackdropPng, writeCursorPng, writeRoundedMaskPng } from "../canvas.ts";
 import { Failure } from "../failure.ts";
 import { resolveFile } from "../paths.ts";
 import { verb } from "../verb.ts";
 
-const FLAGS = ["input", "out", "shot", "start", "duration", "fit", "aspect", "fps", "crf", "strip"] as const;
-const SWITCHES = ["frames", "explain", "dry-run"] as const;
+const FLAGS = ["input", "out", "shot", "start", "duration", "fit", "aspect", "fps", "crf", "bg", "backdrop", "padding", "radius", "cursor-log", "strip"] as const;
+const SWITCHES = ["frames", "explain", "dry-run", "shadow", "no-shadow"] as const;
 
 interface Args {
   values: Partial<Record<(typeof FLAGS)[number], string>>;
@@ -35,8 +43,9 @@ interface Args {
 }
 
 export const USAGE = `dolly camera (--keys t:zoom[:x:y[:ease]] … | --shot file.json|-) [--input clip|dir] [--out file]
-  [--frames] [--start s] [--duration s] [--fit pad|crop] [--aspect 16:9] [--fps n] [--crf n]
-  [--strip file.jpg] [--explain] [--dry-run]`;
+  [--frames] [--start s] [--duration s] [--fit pad|crop] [--aspect 16:9] [--bg 0x0b0b0b]
+  [--backdrop midnight|ocean|sunset|slate|paper|studio|grad:#A:#B|#HEX|img.png] [--padding 64] [--radius 16] [--shadow|--no-shadow]
+  [--cursor-log events.jsonl] [--fps n] [--crf n] [--strip file.jpg] [--explain] [--dry-run]`;
 
 export function parseArgs(argv: readonly string[]): Args {
   const args: Args = { values: {}, switches: new Set(), keys: null };
@@ -68,7 +77,17 @@ interface ShotFile {
   start?: number;
   duration?: number;
   beats?: BeatSpec[];
-  output?: { fit?: Fit; aspect?: string; crf?: number };
+  output?: {
+    fit?: Fit;
+    aspect?: string;
+    crf?: number;
+    bg?: string;
+    backdrop?: string;
+    padding?: number;
+    radius?: number;
+    shadow?: boolean;
+    cursorLog?: string;
+  };
 }
 
 function run(command: string, args: readonly string[]): string {
@@ -133,6 +152,16 @@ function render(args: Args, cwd: string): Record<string, unknown> {
   const duration = values.duration !== undefined ? Number(values.duration) : (shotFile.duration ?? null);
   const fit = (values.fit ?? output.fit ?? "pad") as Fit;
   const crf = values.crf !== undefined ? Number(values.crf) : Number(output.crf ?? 16);
+  const rawBg = values.bg ?? output.bg ?? "0x0b0b0b";
+  const bg = rawBg.startsWith("#") ? `0x${rawBg.slice(1)}` : rawBg;
+  const backdropSpec = values.backdrop ?? output.backdrop;
+  const padding = values.padding !== undefined ? Number(values.padding) : (output.padding ?? (backdropSpec ? 64 : 0));
+  const radius = values.radius !== undefined ? Number(values.radius) : (output.radius ?? (backdropSpec ? 16 : 0));
+  const shadow = switches.has("no-shadow")
+    ? false
+    : switches.has("shadow") || (output.shadow ?? Boolean(backdropSpec));
+  const cursorLogPath = fromFlag(values["cursor-log"]) ?? fromShot(output.cursorLog);
+  const framed = Boolean(backdropSpec || padding > 0 || radius > 0 || shadow || cursorLogPath);
   const out = parseAspect(values.aspect ?? String(output.aspect ?? "16:9"));
   if (fit !== "pad" && fit !== "crop") throw new UsageError(`bad fit ${JSON.stringify(fit)}, want pad or crop`);
   if (!sourcePath) throw new UsageError("no input: pass --input or give the shot a `source`");
@@ -158,17 +187,103 @@ function render(args: Args, cwd: string): Record<string, unknown> {
   const shot = shotFor({ source, fit, length, ...(keys ? { keys } : { beats: shotFile.beats ?? [] }) }, out);
   if (switches.has("explain")) return { ...shot.explain() };
 
-  const graph = buildFilter(shot.keys, source, start, duration ? Number(duration) : null, shot.ceiling, fit, out);
-  if (switches.has("dry-run")) return { ok: true, filter: graph };
-
   const input = frames
     ? ["-framerate", (fps || 30).toFixed(3), "-pattern_type", "glob", "-i", join(sourcePath, "*.png")]
     : ["-i", sourcePath];
-  run("ffmpeg", [
-    "-hide_banner", "-loglevel", "error", "-y", ...input, "-vf", graph,
-    "-c:v", "libx264", "-profile:v", "high", "-pix_fmt", "yuv420p",
-    "-crf", String(crf), "-preset", "slow", "-r", "30", outPath!,
-  ]);
+
+  if (!framed) {
+    const graph = buildFilter(shot.keys, source, start, duration ? Number(duration) : null, shot.ceiling, fit, out, bg);
+    if (switches.has("dry-run")) return { ok: true, filter: graph };
+    run("ffmpeg", [
+      "-hide_banner", "-loglevel", "error", "-y", ...input, "-vf", graph,
+      "-c:v", "libx264", "-profile:v", "high", "-pix_fmt", "yuv420p",
+      "-crf", String(crf), "-preset", "slow", "-r", "30", "-movflags", "+faststart", outPath!,
+    ]);
+  } else {
+    const backdrop = parseBackdrop(backdropSpec ?? "midnight");
+    const placement = framedPlacement(source, out, padding, radius);
+    const [outW, outH] = out;
+    const cameraModel = Camera.build(shot.keys, out, "pad", Math.max(shot.ceiling, 1), out);
+    const zoom = cameraModel.zoomExpression();
+    const centerX = cameraModel.x.expression();
+    const centerY = cameraModel.y.expression();
+    const halfW = Math.floor(outW / 2);
+    const halfH = Math.floor(outH / 2);
+
+    // Optional synthetic virtual cursor track from events.jsonl.
+    let cursorPoints: ReturnType<typeof cursorTrackFromEvents> = [];
+    if (cursorLogPath) {
+      try {
+        const lines = readFileSync(cursorLogPath, "utf8").split("\n").filter((l) => l.trim());
+        const records = lines.map((l) => JSON.parse(l) as LogEntry);
+        cursorPoints = cursorTrackFromEvents(records);
+      } catch (error) {
+        throw new UsageError(`cannot read --cursor-log ${cursorLogPath}: ${(error as Error).message}`);
+      }
+    }
+
+    const stageDir = mkdtempSync(join(tmpdir(), "dolly-stage-"));
+    try {
+      const backdropPng = join(stageDir, "backdrop.png");
+      const maskPng = join(stageDir, "mask.png");
+      const cursorPng = join(stageDir, "cursor.png");
+
+      if (backdrop.kind === "image") {
+        const imgPath = resolveFile(backdrop.path, cwd);
+        run("ffmpeg", [
+          "-hide_banner", "-loglevel", "error", "-y", "-i", imgPath,
+          "-vf", `scale=${outW}:${outH}:force_original_aspect_ratio=increase,crop=${outW}:${outH}`,
+          "-frames:v", "1", backdropPng,
+        ]);
+      } else {
+        writeBackdropPng(backdropPng, outW, outH, backdrop, placement, shadow);
+      }
+      writeRoundedMaskPng(maskPng, placement.width, placement.height, placement.radius);
+
+      // Only the backdrop loops (as the main overlay base, terminated by `shortest=1`);
+      // the 1-frame mask and cursor sprite repeat automatically without `-loop 1`.
+      const extraInputs = ["-loop", "1", "-r", "30", "-i", backdropPng, "-i", maskPng];
+      const trimPart = duration ? `trim=start=${start}:duration=${duration}` : `trim=start=${start}`;
+      const filters: string[] = [
+        `[0:v]${trimPart},setpts=PTS-STARTPTS,scale=${placement.width}:${placement.height}:flags=lanczos,setsar=1,format=rgba[winraw]`,
+      ];
+
+      let winLabel = "winraw";
+      if (cursorPoints.length > 0) {
+        writeCursorPng(cursorPng);
+        extraInputs.push("-i", cursorPng);
+        const xExpr = cursorAxisExpression(
+          cursorPoints.map((pt) => ({ t: Math.max(0, pt.t - start), v: pt.x * placement.width - CURSOR_HOTSPOT[0] })),
+        );
+        const yExpr = cursorAxisExpression(
+          cursorPoints.map((pt) => ({ t: Math.max(0, pt.t - start), v: pt.y * placement.height - CURSOR_HOTSPOT[1] })),
+        );
+        filters.push(`[${winLabel}][3:v]overlay=x='${xExpr}':y='${yExpr}':eof_action=repeat:format=auto[wincur]`);
+        winLabel = "wincur";
+      }
+
+      filters.push(`[${winLabel}][2:v]alphamerge[win]`);
+      filters.push(`[1:v][win]overlay=x=${placement.x}:y=${placement.y}:shortest=1[staged]`);
+      filters.push(
+        `[staged]scale=w='trunc(${outW}*(${zoom})/2)*2':h='trunc(${outH}*(${zoom})/2)*2':eval=frame:flags=lanczos,` +
+          `crop=w=${outW}:h=${outH}` +
+          `:x='trunc(min(max((${centerX})*${outW}*(${zoom})-${halfW},0),${outW}*(${zoom})-${outW}))'` +
+          `:y='trunc(min(max((${centerY})*${outH}*(${zoom})-${halfH},0),${outH}*(${zoom})-${outH}))',` +
+          `format=yuv420p[vout]`,
+      );
+
+      const complexGraph = filters.join(";");
+      if (switches.has("dry-run")) return { ok: true, filter: complexGraph, placement };
+      run("ffmpeg", [
+        "-hide_banner", "-loglevel", "error", "-y", ...input, ...extraInputs,
+        "-filter_complex", complexGraph, "-map", "[vout]",
+        "-c:v", "libx264", "-profile:v", "high", "-pix_fmt", "yuv420p",
+        "-crf", String(crf), "-preset", "slow", "-r", "30", "-movflags", "+faststart", outPath!,
+      ]);
+    } finally {
+      rmSync(stageDir, { recursive: true, force: true });
+    }
+  }
 
   let strip: string | null = null;
   if (values.strip) {

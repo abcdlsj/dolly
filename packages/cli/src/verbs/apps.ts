@@ -13,7 +13,7 @@ import { resolveFile, stateDir } from "../paths.ts";
 import { verb } from "../verb.ts";
 
 export async function windowFor(ctx: Context, pid: number): Promise<Window> {
-  const { windows } = await ctx.driver.call("windows", { pid, layer: 0 });
+  const { windows } = await ctx.driver.call("windows", { pid, layer: null });
   const window = pickWindow(windows, pid);
   if (!window) throw new Failure(`no window for pid ${pid}`);
   return window;
@@ -99,6 +99,30 @@ export const focus = verb({
     await ctx.sleep(settle * 1000);
     const front = await ctx.driver.call("front", {}).catch(() => null);
     return { pid, front: front?.pid ?? 0, name: front?.name ?? "" };
+  },
+});
+
+export const menubar = verb({
+  name: "menubar",
+  summary: "list or press an app's menu bar status item (opens menu bar popovers)",
+  usage: "dolly menubar <pid> [--press] [--index 0] [--settle 0.35]",
+  parse: (args) => ({
+    pid: args.positionalNumber(0, "a pid"),
+    press: args.flag("press"),
+    index: Math.max(Math.trunc(args.number("index", 0)), 0),
+    settle: args.number("settle", 0.35),
+  }),
+  async run({ pid, press: doPress, index, settle }, ctx) {
+    await requireTrust(ctx);
+    if (!doPress) {
+      const { items } = await ctx.driver.call("menubar", { pid, action: "list" });
+      return { pid, count: items.length, items };
+    }
+    const result = await ctx.driver.call("menubar", { pid, action: "press", index });
+    await ctx.sleep(settle * 1000);
+    const { windows } = await ctx.driver.call("windows", { pid, layer: null });
+    const window = pickWindow(windows, pid);
+    return { pid, pressed: result.pressed ?? null, items: result.items, ...(window ? { window } : {}) };
   },
 });
 
@@ -195,10 +219,20 @@ export const launch = verb({
 
     const deadline = ctx.now() + p.wait * 1000;
     let window: Window | null = null;
+    let menubarItems: unknown[] = [];
     for (;;) {
-      const { windows } = await ctx.driver.call("windows", { pid: launched.pid, layer: 0 });
+      const { windows } = await ctx.driver.call("windows", { pid: launched.pid, layer: null });
       window = pickWindow(windows, launched.pid);
-      if (window || ctx.now() >= deadline) break;
+      if (window) break;
+      // Menu bar apps (LSUIElement) open a status item instead of a normal window.
+      if (ctx.now() >= deadline - Math.max(0, p.wait * 1000 - 2000)) {
+        const mb = await ctx.driver.call("menubar", { pid: launched.pid, action: "list" }).catch(() => ({ items: [] }));
+        if (mb.items.length > 0) {
+          menubarItems = mb.items;
+          break;
+        }
+      }
+      if (ctx.now() >= deadline) break;
       await ctx.sleep(250);
     }
     if (window && (p.size || p.at)) {
@@ -207,7 +241,7 @@ export const launch = verb({
         if (p.size) await ctx.driver.call("resize", { pid: launched.pid, width: p.size.x, height: p.size.y });
         if (p.at) await ctx.driver.call("place", { pid: launched.pid, x: p.at.x, y: p.at.y });
         await ctx.sleep(300);
-        window = pickWindow((await ctx.driver.call("windows", { pid: launched.pid, layer: 0 })).windows, launched.pid);
+        window = pickWindow((await ctx.driver.call("windows", { pid: launched.pid, layer: null })).windows, launched.pid);
       }
     }
 
@@ -215,9 +249,10 @@ export const launch = verb({
       pid: launched.pid,
       app: launched.app,
       bundle: launched.bundle,
-      ready: window !== null,
+      ready: window !== null || menubarItems.length > 0,
     };
     if (window) result.window = window;
+    if (menubarItems.length > 0) result.menubar = menubarItems;
     if (profile) {
       result.profile = profile;
       if (launched.sandboxed) {

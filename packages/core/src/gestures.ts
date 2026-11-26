@@ -6,6 +6,7 @@
 
 import type { Button, InputStep, Modifier } from "@dolly/protocol";
 import type { PointerEase } from "./eases.ts";
+import { UsageError } from "./geometry.ts";
 import { distance, travel, type ScreenPoint } from "./pointer.ts";
 
 /** Steps shifted to start `offset` ms later. */
@@ -105,4 +106,51 @@ export function keySteps(code: number, modifiers: Modifier[]): InputStep[] {
     { ms: 0, type: "key", code, down: true, modifiers },
     { ms: 8, type: "key", code, down: false, modifiers },
   ];
+}
+
+/** Standard macOS virtual key codes (HIToolbox/Events.h). */
+export const KEY_CODES: Record<string, number> = {
+  a: 0, s: 1, d: 2, f: 3, h: 4, g: 5, z: 6, x: 7, c: 8, v: 9, b: 11,
+  q: 12, w: 13, e: 14, r: 15, y: 16, t: 17,
+  "1": 18, "2": 19, "3": 20, "4": 21, "6": 22, "5": 23, "=": 24, "9": 25, "7": 26, "-": 27, "8": 28, "0": 29,
+  "]": 30, o: 31, u: 32, "[": 33, i: 34, p: 35, return: 36, enter: 36, l: 37, j: 38, "'": 39, k: 40, ";": 41, "\\": 42,
+  ",": 43, "/": 44, n: 45, m: 46, ".": 47, tab: 48, space: 49, "`": 50,
+  delete: 51, backspace: 51, escape: 53, esc: 53,
+  f5: 96, f6: 97, f7: 98, f3: 99, f8: 100, f9: 101, f11: 103, f10: 109, f12: 111,
+  home: 115, pageup: 116, forwarddelete: 117, f4: 118, end: 119, f2: 120, pagedown: 121, f1: 122,
+  left: 123, right: 124, down: 125, up: 126,
+};
+
+const CHORD_MODIFIERS: Record<string, Modifier> = {
+  cmd: "cmd", command: "cmd", meta: "cmd",
+  shift: "shift",
+  alt: "alt", option: "alt", opt: "alt",
+  ctrl: "ctrl", control: "ctrl",
+};
+
+/**
+ * Parses either a numeric virtual key code (`36`), a named key (`enter`, `esc`,
+ * `k`, `down`), or a chord (`cmd+k`, `cmd+shift+c`, `cmd+enter`).
+ */
+export function parseKeySpec(spec: string, extraModifiers: readonly Modifier[] = []): { code: number; modifiers: Modifier[] } {
+  const trimmed = spec.trim();
+  if (!trimmed) throw new UsageError("expected a key name, chord (e.g. cmd+k) or virtual key code");
+  if (/^\d+$/.test(trimmed)) {
+    const code = Number(trimmed);
+    return { code, modifiers: [...extraModifiers] };
+  }
+  const parts = trimmed.toLowerCase().split("+").filter(Boolean);
+  if (!parts.length) throw new UsageError(`bad key ${JSON.stringify(spec)}`);
+  const modifiers: Modifier[] = [...extraModifiers];
+  const keyPart = parts.pop()!;
+  for (const mod of parts) {
+    const mapped = CHORD_MODIFIERS[mod];
+    if (!mapped) throw new UsageError(`bad modifier ${JSON.stringify(mod)} in ${JSON.stringify(spec)}`);
+    if (!modifiers.includes(mapped)) modifiers.push(mapped);
+  }
+  const code = /^\d+$/.test(keyPart) ? Number(keyPart) : KEY_CODES[keyPart];
+  if (code === undefined) {
+    throw new UsageError(`unknown key ${JSON.stringify(keyPart)} in ${JSON.stringify(spec)}; use a name like enter, esc, k, down, or a virtual key code`);
+  }
+  return { code, modifiers };
 }

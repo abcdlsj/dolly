@@ -2,9 +2,11 @@
 // verbs/ and one line here.
 
 import { click, drag, hover, key, move, path, release, scroll, type } from "./verbs/input.ts";
-import { controls, find, focus, launch, place, press, quit, resize, tree } from "./verbs/apps.ts";
+import { controls, find, focus, launch, menubar, place, press, quit, resize, tree } from "./verbs/apps.ts";
 import { capture, record, scrollshot, snap } from "./verbs/capture.ts";
 import { camera } from "./verbs/camera.ts";
+import { cut } from "./verbs/cut.ts";
+import { display } from "./verbs/display.ts";
 import { events } from "./verbs/events.ts";
 import { service } from "./verbs/service.ts";
 import { front, trust, windows } from "./verbs/system.ts";
@@ -12,10 +14,10 @@ import type { Verb } from "./verb.ts";
 
 export const VERBS = {
   move, path, hover, click, drag, scroll, key, type, release,
-  press, find, controls, tree, focus, place, resize,
-  front, windows, trust,
+  press, find, controls, tree, focus, menubar, place, resize,
+  front, windows, display, trust,
   launch, quit, snap, scrollshot,
-  record, capture, events, camera,
+  record, capture, events, camera, cut,
   service,
 };
 
@@ -44,6 +46,7 @@ export function helpText(): string {
     "",
     "Shared flags:",
     "  --guard <pid|bundle|name>  refuse to run unless that app is frontmost",
+    "  --target <pid>             post input directly to <pid> without moving the system cursor",
     "  --owner <pid>              (drag) refuse unless the window under the pointer is that app's",
     "  --ms <n>                   travel time in milliseconds (default 700)",
     "  --ease inOut|out|inQuint|linear",
