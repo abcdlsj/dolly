@@ -277,3 +277,95 @@ export function route(): Panel {
   const hash = typeof location === "undefined" ? "" : location.hash.replace(/^#\/?/, "");
   return hash === "settings" || hash === "glance" || hash === "tray" ? hash : "main";
 }
+
+export type UpdateState =
+  | "idle"
+  | "checking"
+  | "available"
+  | "downloading"
+  | "verifying"
+  | "ready_to_restart"
+  | "flushing"
+  | "installing"
+  | "error";
+
+export interface UpdateStatus {
+  current: string;
+  latest?: string;
+  available: boolean;
+  state: UpdateState;
+  progress: number;
+  can_apply: boolean;
+  release_url?: string;
+  notes?: string;
+  error?: string;
+}
+
+export interface UpdateHandoff {
+  schema_version: number;
+  from_version: string;
+  to_version: string;
+  created_at_ms: number;
+  ttl_ms: number;
+  app_state: Record<string, unknown>;
+}
+
+const FALLBACK_UPDATE_STATUS: UpdateStatus = {
+  current: typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "0.0.0",
+  available: false,
+  state: "idle",
+  progress: 0,
+  can_apply: false,
+};
+
+export async function updateStatus(): Promise<UpdateStatus> {
+  if (!isNative) return FALLBACK_UPDATE_STATUS;
+  return invoke<UpdateStatus>("update_status").catch(() => FALLBACK_UPDATE_STATUS);
+}
+
+export async function updateCheck(): Promise<UpdateStatus> {
+  if (!isNative) return FALLBACK_UPDATE_STATUS;
+  return invoke<UpdateStatus>("update_check");
+}
+
+export async function updateApply(): Promise<UpdateStatus> {
+  if (!isNative) return FALLBACK_UPDATE_STATUS;
+  return invoke<UpdateStatus>("update_apply");
+}
+
+export async function updateCommitRestart(appState: Record<string, unknown>): Promise<void> {
+  if (!isNative) return;
+  await invoke("update_commit_restart", { app_state: appState });
+}
+
+export async function updateTakeHandoff(): Promise<UpdateHandoff | null> {
+  if (!isNative) return null;
+  return invoke<UpdateHandoff | null>("update_take_handoff").catch(() => null);
+}
+
+export function onUpdateStatus(listener: (status: UpdateStatus) => void): () => void {
+  if (!isNative) return () => {};
+  let active = true;
+  let off: (() => void) | undefined;
+  void shell().then(({ Events }) => {
+    if (!active) return;
+    off = Events.On("update_status", (event) => {
+      if (event.data && typeof event.data === "object") {
+        listener(event.data as UpdateStatus);
+      }
+    });
+  });
+  return () => {
+    active = false;
+    off?.();
+  };
+}
+
+export function openExternalURL(url: string): void {
+  if (!url) return;
+  if (isNative) {
+    void invoke("open_url", { url }).catch(() => {});
+  } else {
+    window.open(url, "_blank", "noopener,noreferrer");
+  }
+}

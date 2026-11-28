@@ -1,7 +1,7 @@
 // Films: every film as its first frame, one line and where it stands. No
 // cards; the frame and two lines of type are the tile.
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { liveShot, needsYou, progress, statusLine } from "../model/store.ts";
 import type { Film } from "../model/types.ts";
 import { useSnapshot, useStudio } from "../state.tsx";
@@ -9,21 +9,45 @@ import { fileSrc, openPanel, simulates } from "../platform.ts";
 import { Gear, Plus, Search } from "../ui/icons.tsx";
 import { Menu, type MenuItem } from "../ui/menu.tsx";
 import { clock } from "../ui/film.tsx";
+import { UpdatePill } from "../ui/UpdatePill.tsx";
 import { filmTitle } from "../ui/words.ts";
+import { useRestartParticipant, useUpdate } from "../updater.tsx";
 
-type Filter = "all" | "making" | "ready";
-const FILTERS: { id: Filter; name: string }[] = [
+export type LibraryFilter = "all" | "making" | "ready";
+const FILTERS: { id: LibraryFilter; name: string }[] = [
   { id: "all", name: "All" },
   { id: "making", name: "In Progress" },
   { id: "ready", name: "Ready" },
 ];
 
-export function Library({ onOpen, onNew }: { onOpen: (film: Film) => void; onNew: () => void }) {
+export function Library({
+  onOpen,
+  onNew,
+  initialRestore,
+}: {
+  onOpen: (film: Film) => void;
+  onNew: () => void;
+  initialRestore?: { filter?: LibraryFilter; query?: string };
+}) {
   const { films, settings } = useSnapshot();
   const studio = useStudio();
-  const [filter, setFilter] = useState<Filter>("all");
-  const [query, setQuery] = useState("");
+  const { status, blockedReason, triggerUpdate } = useUpdate();
+  const [filter, setFilter] = useState<LibraryFilter>(initialRestore?.filter ?? "all");
+  const [query, setQuery] = useState(initialRestore?.query ?? "");
   const [menu, setMenu] = useState<{ film: Film; x: number; y: number } | null>(null);
+
+  useEffect(() => {
+    if (initialRestore?.filter) setFilter(initialRestore.filter);
+    if (initialRestore?.query !== undefined) setQuery(initialRestore.query);
+  }, [initialRestore]);
+
+  useRestartParticipant({
+    id: "library-view",
+    captureState: () => ({
+      libraryFilter: filter,
+      libraryQuery: query,
+    }),
+  });
 
   const shown = useMemo(() => {
     const words = query.trim().toLowerCase();
@@ -66,6 +90,7 @@ export function Library({ onOpen, onNew }: { onOpen: (film: Film) => void; onNew
             <input placeholder="Search" value={query} onChange={(event) => setQuery(event.target.value)} />
           </label>
         )}
+        <UpdatePill status={status} onActivate={() => void triggerUpdate()} blockedReason={blockedReason} />
         <button type="button" className="btn primary" onClick={onNew}><Plus />New Film</button>
         <button type="button" className="icon-btn" aria-label="Settings" onClick={() => openPanel("settings")}><Gear /></button>
       </header>

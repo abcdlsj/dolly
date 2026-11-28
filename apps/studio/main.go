@@ -58,6 +58,8 @@ func main() {
 	studio.openTray(trayIcon)
 
 	go studio.ensureService()
+	studio.startUpdater()
+	defer studio.stopUpdater()
 
 	app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
 		studio.mainRevealer.scheduleFallback(450 * time.Millisecond)

@@ -12,14 +12,27 @@ import { useNow, useSnapshot, useStudio } from "../state.tsx";
 import { Back, Inspector as InspectorIcon, PauseGlyph, Play, StepChevron } from "../ui/icons.tsx";
 import { clock, Filmstrip, Footage, QuestionLine, useLive } from "../ui/film.tsx";
 import { Menu, type MenuItem } from "../ui/menu.tsx";
+import { UpdatePill } from "../ui/UpdatePill.tsx";
 import { filmTitle, money, MOVE_NAME, sentences, shapes } from "../ui/words.ts";
+import { useRestartParticipant, useUpdate } from "../updater.tsx";
 
-export function Film({ filmId, onBack }: { filmId: string; onBack: () => void }) {
+export interface FilmRestoreState {
+  inspector?: boolean;
+  format?: FormatId;
+  timelinePos?: number;
+  draftMessage?: string;
+}
+
+export function Film({ filmId, onBack, initialRestore }: { filmId: string; onBack: () => void; initialRestore?: FilmRestoreState }) {
   const { films } = useSnapshot();
   const film = films.find((item) => item.id === filmId);
   // Keep the inspector open by default while making a film so the person sees
   // live activity, shots and direction without wondering if Dolly is stuck.
-  const [inspector, setInspector] = useState(true);
+  const [inspector, setInspector] = useState(initialRestore?.inspector ?? true);
+
+  useEffect(() => {
+    if (initialRestore?.inspector !== undefined) setInspector(initialRestore.inspector);
+  }, [initialRestore?.inspector]);
 
   useEffect(() => {
     if (!film) onBack();
@@ -27,8 +40,8 @@ export function Film({ filmId, onBack }: { filmId: string; onBack: () => void })
   if (!film) return null;
 
   return film.stage === "ready"
-    ? <Ready film={film} inspector={inspector} onInspector={() => setInspector(!inspector)} onBack={onBack} />
-    : <Making film={film} inspector={inspector} onInspector={() => setInspector(!inspector)} onBack={onBack} />;
+    ? <Ready film={film} inspector={inspector} onInspector={() => setInspector(!inspector)} onBack={onBack} {...(initialRestore ? { initialRestore } : {})} />
+    : <Making film={film} inspector={inspector} onInspector={() => setInspector(!inspector)} onBack={onBack} {...(initialRestore ? { initialRestore } : {})} />;
 }
 
 interface PageProps {
@@ -36,6 +49,7 @@ interface PageProps {
   inspector: boolean;
   onInspector: () => void;
   onBack: () => void;
+  initialRestore?: FilmRestoreState;
 }
 
 /** Width available to the footage: the column, at most 864 px. */
@@ -59,19 +73,28 @@ function useColumn(): [React.RefObject<HTMLDivElement>, number] {
   return [ref, width];
 }
 
-function Making({ film, inspector, onInspector, onBack }: PageProps) {
+function Making({ film, inspector, onInspector, onBack, initialRestore }: PageProps) {
   const { settings } = useSnapshot();
+  const { status, blockedReason, triggerUpdate } = useUpdate();
   // The app itself, not a drawing of it: Dolly films what is on screen, so the
   // person should be able to watch the same window.
   const mirror = useLive(film.app.path, film.stage !== "ready");
   const studio = useStudio();
   const now = useNow(250);
   const [column, width] = useColumn();
-  const [message, setMessage] = useState("");
+  const [message, setMessage] = useState(initialRestore?.draftMessage ?? "");
   const live = liveShot(film);
   const asked = film.shots.find((shot) => shot.id === film.question?.shotId);
   const stageIndex = STAGES.indexOf(film.stage);
   const held = film.paused || film.heldByYou;
+
+  useRestartParticipant({
+    id: "film-view",
+    captureState: () => ({
+      filmInspector: inspector,
+      filmDraftMessage: message,
+    }),
+  });
 
   useEffect(() => {
     const keys = (event: KeyboardEvent) => {
@@ -102,6 +125,7 @@ function Making({ film, inspector, onInspector, onBack }: PageProps) {
         </ol>
         <span className="spacer" />
         <div className="side end" style={{ width: 300 }}>
+          <UpdatePill status={status} onActivate={() => void triggerUpdate()} blockedReason={blockedReason} compact />
           <button type="button" className={inspector ? "icon-btn on" : "icon-btn"} aria-label={inspector ? "Hide details" : "Show details"} aria-pressed={inspector} onClick={onInspector}><InspectorIcon /></button>
           {film.heldByYou ? (
             <button type="button" className="btn primary" onClick={() => studio.resume(film.id)}>Hand Back to Dolly</button>
@@ -220,17 +244,31 @@ function outputForFormat(film: FilmData, format: FormatId): string | null {
   return match ?? film.outputs[0] ?? null;
 }
 
-function Ready({ film, inspector, onInspector, onBack }: PageProps) {
+function Ready({ film, inspector, onInspector, onBack, initialRestore }: PageProps) {
   const { settings } = useSnapshot();
+  const { status, blockedReason, triggerUpdate } = useUpdate();
   const studio = useStudio();
   const [column, width] = useColumn();
-  const [message, setMessage] = useState("");
-  const [format, setFormat] = useState<FormatId>(film.formats[0] ?? "website");
+  const [message, setMessage] = useState(initialRestore?.draftMessage ?? "");
+  const initialFormat = initialRestore?.format && film.formats.includes(initialRestore.format)
+    ? initialRestore.format
+    : (film.formats[0] ?? "website");
+  const [format, setFormat] = useState<FormatId>(initialFormat);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const activeOutput = isNative && !simulates(settings) ? outputForFormat(film, format) : null;
-  const player = usePlayer(film, videoRef, activeOutput);
+  const player = usePlayer(film, videoRef, activeOutput, initialRestore?.timelinePos);
   const made = film.finishedAt ? Math.max(1, Math.round((film.finishedAt - film.createdAt) / 60000)) : null;
+
+  useRestartParticipant({
+    id: "film-view",
+    captureState: () => ({
+      filmInspector: inspector,
+      filmFormat: format,
+      filmTimelinePos: player.t,
+      filmDraftMessage: message,
+    }),
+  });
 
   const exports: MenuItem[] = film.outputs.length
     ? [
@@ -260,6 +298,7 @@ function Ready({ film, inspector, onInspector, onBack }: PageProps) {
         )}
         <span className="spacer" />
         <div className="side end" style={{ width: 300 }}>
+          <UpdatePill status={status} onActivate={() => void triggerUpdate()} blockedReason={blockedReason} compact />
           {film.version > 1 && <span className="mute" style={{ fontSize: 12 }}>Version {film.version}</span>}
           <button type="button" className={inspector ? "icon-btn on" : "icon-btn"} aria-label={inspector ? "Hide details" : "Show details"} aria-pressed={inspector} onClick={onInspector}><InspectorIcon /></button>
           <button
@@ -359,14 +398,28 @@ function PlayerFrame({ film, width, format, t }: { film: FilmData; width: number
   );
 }
 
-function usePlayer(film: FilmData, videoRef: React.RefObject<HTMLVideoElement>, activeOutput: string | null) {
+function usePlayer(film: FilmData, videoRef: React.RefObject<HTMLVideoElement>, activeOutput: string | null, initialTime?: number) {
   const fallbackTotal = Math.max(duration(film), 0.001);
   const [total, setTotal] = useState(fallbackTotal);
-  const [t, setT] = useState(0);
+  const pendingRestoreRef = useRef<number | null>(
+    typeof initialTime === "number" && Number.isFinite(initialTime) && initialTime > 0 ? initialTime : null,
+  );
+  const [t, setT] = useState(() => {
+    const start = pendingRestoreRef.current ?? 0;
+    return Math.max(0, Math.min(fallbackTotal, start));
+  });
   const [playing, setPlaying] = useState(false);
   const last = useRef<number | null>(null);
 
   useEffect(() => {
+    if (pendingRestoreRef.current !== null && !activeOutput) {
+      const target = Math.max(0, Math.min(fallbackTotal, pendingRestoreRef.current));
+      pendingRestoreRef.current = null;
+      setT(target);
+      setPlaying(false);
+      setTotal(fallbackTotal);
+      return;
+    }
     setT(0);
     setPlaying(false);
     setTotal(fallbackTotal);
@@ -376,7 +429,14 @@ function usePlayer(film: FilmData, videoRef: React.RefObject<HTMLVideoElement>, 
     const el = videoRef.current;
     if (!activeOutput || !el) return;
     const onMeta = () => {
+      const dur = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : total;
       if (Number.isFinite(el.duration) && el.duration > 0) setTotal(el.duration);
+      if (pendingRestoreRef.current !== null) {
+        const target = Math.max(0, Math.min(dur, pendingRestoreRef.current));
+        pendingRestoreRef.current = null;
+        el.currentTime = target;
+        setT(target);
+      }
     };
     const onTime = () => setT(el.currentTime);
     const onPlay = () => setPlaying(true);

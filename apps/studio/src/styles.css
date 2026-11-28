@@ -338,3 +338,52 @@ html[data-panel="glance"], html[data-panel="glance"] body, html[data-panel="tray
 .tray-foot { margin-top: auto; border-top: 1px solid var(--hair-soft); display: flex; align-items: center; height: 40px; padding: 0 8px 0 16px; gap: 4px; }
 .tray-foot .new { flex: 1 1 auto; padding: 0; border: 0; background: transparent; text-align: left; }
 .tray-foot .hint { color: #a1a1a6; font-size: 12px; }
+
+/* Seamless Auto-Update Pill */
+
+.update-pill {
+  --wails-draggable: no-drag;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--hair);
+  border-radius: 999px;
+  background: var(--well);
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  flex: none;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, opacity 120ms ease;
+}
+.update-pill:hover:not(:disabled) {
+  background: #e4e4e8;
+  border-color: #c7c7cc;
+}
+.update-pill--busy {
+  opacity: 0.72;
+  cursor: default;
+}
+.update-pill--ready {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: #fff;
+}
+.update-pill--ready:hover:not(:disabled) {
+  background: #000;
+  border-color: #000;
+}
+.update-pill--error {
+  border-color: var(--rec);
+  color: var(--rec);
+  background: var(--paper);
+}
+.update-pill--compact {
+  height: 20px;
+  padding: 0 6px;
+}

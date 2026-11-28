@@ -14,7 +14,8 @@ export type Message =
   | { kind: "snapshot"; snapshot: Snapshot }
   | { kind: "action"; action: Action }
   | { kind: "hello" }
-  | { kind: "open"; to: Destination };
+  | { kind: "open"; to: Destination }
+  | { kind: "commit_update" };
 
 export interface Channel {
   post(message: Message): void;
@@ -76,6 +77,11 @@ export class RemoteStudio implements Studio {
   /** Brings the main window forward at a film or the New Film sheet. */
   open(to: Destination): void {
     this.channel.post({ kind: "open", to });
+  }
+
+  /** Asks the main window to flush state, write handoff, and commit the staged update. */
+  commitUpdate(): void {
+    this.channel.post({ kind: "commit_update" });
   }
 
   private send(action: Action): void {

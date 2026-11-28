@@ -1,9 +1,11 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"sync"
 
+	"github.com/abcdlsj/dolly/apps/studio/internal/updater"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/services/notifications"
 )
@@ -16,19 +18,23 @@ type Studio struct {
 	notify        *notifications.NotificationService
 	tray          *application.SystemTray
 	agents        *agents
+	updater       *updater.Manager
 	mainRevealer  *windowRevealer
 	windowConfigs map[string]func()
 
 	// calls folds the dolly calls windows make at the same time; runDolly is
 	// the process behind them, replaceable in tests.
-	mu       sync.Mutex
-	calls    map[string]*dollyCall
-	runDolly func([]string) (any, error)
-	live     *liveView
+	mu           sync.Mutex
+	calls        map[string]*dollyCall
+	runDolly     func([]string) (any, error)
+	live         *liveView
+	updateCancel context.CancelFunc
 }
 
 func newStudio() *Studio {
-	return &Studio{agents: newAgents(), calls: map[string]*dollyCall{}, runDolly: runDolly}
+	s := &Studio{agents: newAgents(), calls: map[string]*dollyCall{}, runDolly: runDolly}
+	s.initUpdater()
+	return s
 }
 
 func (s *Studio) attach(app *application.App, notify *notifications.NotificationService) {
@@ -101,6 +107,23 @@ func (s *Studio) Invoke(command string, args map[string]any) (any, error) {
 		return nil, nil
 	case "agent_paths":
 		return agentPaths()
+	case "update_status":
+		return s.updater.Status(), nil
+	case "update_check":
+		return s.updater.CheckManual(context.Background()), nil
+	case "update_apply":
+		if err := s.updater.Apply(); err != nil {
+			return s.updater.Status(), err
+		}
+		return s.updater.Status(), nil
+	case "update_commit_restart":
+		appState, _ := args["app_state"].(map[string]any)
+		return nil, s.commitRestart(appState)
+	case "update_take_handoff":
+		return s.updater.TakeStartupHandoff(), nil
+	case "open_url":
+		openURL(text(args, "url"))
+		return nil, nil
 	}
 	return nil, fmt.Errorf("unknown command %q", command)
 }
@@ -118,6 +141,8 @@ func (s *Studio) ensureService() {
 }
 
 func (s *Studio) quit() {
+	s.stopUpdater()
+	s.liveStop()
 	s.agents.killAll()
 	if s.app != nil {
 		s.app.Quit()

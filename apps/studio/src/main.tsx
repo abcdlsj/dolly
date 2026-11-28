@@ -1,21 +1,22 @@
 // Each window loads this page; the hash says which one it is. The main window
 // owns the state and the agent; the others mirror it over the bridge.
 
-import { StrictMode, useCallback, useEffect, useRef, useState } from "react";
+import { StrictMode, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { RemoteStudio, serve, type Destination } from "./bridge.ts";
 import { realClock, type Director } from "./agent/director.ts";
 import { PiDirector } from "./agent/pi.ts";
 import { SimulatedDirector } from "./agent/simulated.ts";
 import { liveShot, shotNumber, Store, type Snapshot } from "./model/store.ts";
-import { channel, dolly, hidePanel, isNative, keyHint, notify, openPanel, piStatus, quit, route, setTrayTitle, signalMainReady, simulates, spawnPi } from "./platform.ts";
-import { Film } from "./screens/Film.tsx";
-import { Library } from "./screens/Library.tsx";
+import { channel, dolly, hidePanel, isNative, keyHint, notify, openPanel, piStatus, quit, route, setTrayTitle, signalMainReady, simulates, spawnPi, updateTakeHandoff } from "./platform.ts";
+import { Film, type FilmRestoreState } from "./screens/Film.tsx";
+import { Library, type LibraryFilter } from "./screens/Library.tsx";
 import { NewFilm } from "./screens/NewFilm.tsx";
 import { Onboarding } from "./screens/Onboarding.tsx";
 import { activeFilm, Glance, Tray } from "./screens/Panels.tsx";
 import { Settings } from "./screens/Settings.tsx";
 import { StudioProvider, useSnapshot } from "./state.tsx";
+import { FlushRegistry, parseStudioHandoff, UpdateProvider, useRestartParticipant, useUpdate } from "./updater.tsx";
 import "./styles.css";
 
 const SAVED = "dolly-studio";
@@ -60,18 +61,28 @@ function adoptKeyHint(store: Store): void {
   void adopt();
 }
 
-function save(store: Store): () => void {
+function save(store: Store): { flush: () => void; stop: () => void } {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  return store.subscribe(() => {
+  const write = () => {
     clearTimeout(timer);
-    timer = setTimeout(() => {
-      try {
-        localStorage.setItem(SAVED, JSON.stringify(store.snapshot()));
-      } catch {
-        // Storage can be full or blocked; the films still run.
-      }
-    }, 300);
+    timer = undefined;
+    try {
+      localStorage.setItem(SAVED, JSON.stringify(store.snapshot()));
+    } catch {
+      // Storage can be full or blocked; the films still run.
+    }
+  };
+  const unsubscribe = store.subscribe(() => {
+    clearTimeout(timer);
+    timer = setTimeout(write, 300);
   });
+  return {
+    flush: write,
+    stop: () => {
+      clearTimeout(timer);
+      unsubscribe();
+    },
+  };
 }
 
 /** A film is rehearsed until the app has a key; with one, pi does the real work. */
@@ -117,14 +128,100 @@ function announce(store: Store): () => void {
 
 type View = { page: "library" } | { page: "film"; id: string };
 
-function App({ inbox }: { inbox: (listener: (to: Destination) => void) => () => void }) {
+function MainShell({
+  registry,
+  inbox,
+  onCommitRequest,
+}: {
+  registry: FlushRegistry;
+  inbox: (listener: (to: Destination) => void) => () => void;
+  onCommitRequest: (listener: () => void) => () => void;
+}) {
+  const { films } = useSnapshot();
+  return (
+    <UpdateProvider registry={registry} films={films}>
+      <App inbox={inbox} onCommitRequest={onCommitRequest} />
+    </UpdateProvider>
+  );
+}
+
+function RemoteShell({
+  registry,
+  remote,
+  children,
+}: {
+  registry: FlushRegistry;
+  remote: RemoteStudio;
+  children: ReactNode;
+}) {
+  const { films } = useSnapshot();
+  return (
+    <UpdateProvider registry={registry} films={films} onRemoteCommit={() => remote.commitUpdate()}>
+      {children}
+    </UpdateProvider>
+  );
+}
+
+function App({
+  inbox,
+  onCommitRequest,
+}: {
+  inbox: (listener: (to: Destination) => void) => () => void;
+  onCommitRequest: (listener: () => void) => () => void;
+}) {
   const { settings, films } = useSnapshot();
+  const { commitRestart } = useUpdate();
   const [view, setView] = useState<View>({ page: "library" });
   const [sheet, setSheet] = useState(false);
+  const [libraryRestore, setLibraryRestore] = useState<{ filter?: LibraryFilter; query?: string } | null>(null);
+  const [filmRestore, setFilmRestore] = useState<(FilmRestoreState & { filmId: string }) | null>(null);
   const filmsRef = useRef(films);
   filmsRef.current = films;
 
-  const back = useCallback(() => setView({ page: "library" }), []);
+  const back = useCallback(() => {
+    setFilmRestore(null);
+    setView({ page: "library" });
+  }, []);
+
+  // Consume one-shot update-handoff.json once on startup to restore exact view/timeline.
+  useEffect(() => {
+    let active = true;
+    void updateTakeHandoff().then((handoff) => {
+      if (!active || !handoff) return;
+      const restored = parseStudioHandoff(handoff.app_state);
+      if (restored.libraryFilter || restored.libraryQuery) {
+        setLibraryRestore({
+          ...(restored.libraryFilter ? { filter: restored.libraryFilter } : {}),
+          ...(restored.libraryQuery ? { query: restored.libraryQuery } : {}),
+        });
+      }
+      if (restored.page === "film" && restored.filmId && filmsRef.current.some((film) => film.id === restored.filmId)) {
+        setFilmRestore({
+          filmId: restored.filmId,
+          ...(restored.filmInspector !== undefined ? { inspector: restored.filmInspector } : {}),
+          ...(restored.filmFormat ? { format: restored.filmFormat } : {}),
+          ...(restored.filmTimelinePos !== undefined ? { timelinePos: restored.filmTimelinePos } : {}),
+          ...(restored.filmDraftMessage !== undefined ? { draftMessage: restored.filmDraftMessage } : {}),
+        });
+        setView({ page: "film", id: restored.filmId });
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useRestartParticipant({
+    id: "studio-root",
+    softBlock: true,
+    getBlockingReason: () => (sheet ? "creating a new film" : null),
+    captureState: () => ({
+      page: view.page,
+      ...(view.page === "film" ? { filmId: view.id } : {}),
+    }),
+  });
+
+  useEffect(() => onCommitRequest(() => void commitRestart()), [commitRestart, onCommitRequest]);
 
   useEffect(
     () =>
@@ -168,18 +265,27 @@ function App({ inbox }: { inbox: (listener: (to: Destination) => void) => () => 
   }, []);
 
   if (!settings.onboarded) return <Onboarding />;
+  const activeRestore = view.page === "film" && filmRestore?.filmId === view.id ? filmRestore : undefined;
   return (
     <>
       {view.page === "film" ? (
-        <Film filmId={view.id} onBack={back} />
+        <Film filmId={view.id} onBack={back} {...(activeRestore ? { initialRestore: activeRestore } : {})} />
       ) : (
-        <Library onOpen={(film) => setView({ page: "film", id: film.id })} onNew={() => setSheet(true)} />
+        <Library
+          onOpen={(film) => {
+            setFilmRestore(null);
+            setView({ page: "film", id: film.id });
+          }}
+          onNew={() => setSheet(true)}
+          {...(libraryRestore ? { initialRestore: libraryRestore } : {})}
+        />
       )}
       {sheet && (
         <NewFilm
           onClose={() => setSheet(false)}
           onMade={(id) => {
             setSheet(false);
+            setFilmRestore(null);
             setView({ page: "film", id });
           }}
         />
@@ -196,12 +302,24 @@ function start(): void {
     const store = new Store();
     load(store);
     void adoptKeyHint(store);
-    save(store);
+    const persistence = save(store);
+    const registry = new FlushRegistry();
+    registry.register({
+      id: "store-persistence",
+      flushBeforeRestart: persistence.flush,
+    });
     announce(store);
     direct(store);
     serve(store, bridge);
     const inbox = (listener: (to: Destination) => void) => bridge.listen((message) => message.kind === "open" && listener(message.to));
-    root.render(<StrictMode><StudioProvider studio={store}><App inbox={inbox} /></StudioProvider></StrictMode>);
+    const onCommitRequest = (listener: () => void) => bridge.listen((message) => message.kind === "commit_update" && listener());
+    root.render(
+      <StrictMode>
+        <StudioProvider studio={store}>
+          <MainShell registry={registry} inbox={inbox} onCommitRequest={onCommitRequest} />
+        </StudioProvider>
+      </StrictMode>,
+    );
     requestAnimationFrame(() => {
       requestAnimationFrame(() => signalMainReady());
     });
@@ -209,9 +327,16 @@ function start(): void {
   }
 
   const remote = new RemoteStudio(bridge);
+  const remoteRegistry = new FlushRegistry();
   const open = (to: Destination) => remote.open(to);
   const page = panel === "settings" ? <Settings /> : panel === "glance" ? <Glance open={open} /> : <Tray open={open} quit={quit} />;
-  root.render(<StrictMode><StudioProvider studio={remote}>{page}</StudioProvider></StrictMode>);
+  root.render(
+    <StrictMode>
+      <StudioProvider studio={remote}>
+        <RemoteShell registry={remoteRegistry} remote={remote}>{page}</RemoteShell>
+      </StudioProvider>
+    </StrictMode>,
+  );
 }
 
 start();

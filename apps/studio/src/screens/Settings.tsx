@@ -5,7 +5,9 @@ import { useEffect, useState, type ReactNode } from "react";
 import { ASK_LEVELS, type Settings as SettingsData } from "../model/types.ts";
 import { saveKey, testConnection } from "../platform.ts";
 import { useSnapshot, useStudio } from "../state.tsx";
+import { UpdatePill } from "../ui/UpdatePill.tsx";
 import { money } from "../ui/words.ts";
+import { useUpdate } from "../updater.tsx";
 
 type Section = "General" | "AI" | "Safety" | "About";
 const SECTIONS: Section[] = ["General", "AI", "Safety", "About"];
@@ -254,15 +256,38 @@ function Safety() {
 }
 
 function About() {
+  const { status, blockedReason, checkedUpToDate, triggerUpdate, checkNow } = useUpdate();
+  const checking = status.state === "checking";
   return (
     <div className="groups">
       <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
         <img src="/icon.svg" alt="" width={48} height={48} />
         <span style={{ display: "flex", flexDirection: "column", gap: 2 }}>
           <b style={{ fontSize: 15 }}>Dolly Studio</b>
-          <span className="mute" style={{ fontSize: 12 }}>Version {__APP_VERSION__}</span>
+          <span className="mute" style={{ fontSize: 12 }}>Version {status.current || __APP_VERSION__}</span>
         </span>
       </div>
+      <Group title="Updates">
+        <Row
+          name="Software update"
+          detail={
+            status.error
+              ? status.error
+              : checkedUpToDate && !status.available
+                ? "You are on the latest version."
+                : "Checks automatically in the background."
+          }
+        >
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+            <UpdatePill status={status} onActivate={() => void triggerUpdate()} blockedReason={blockedReason} />
+            {!status.available && (
+              <button type="button" className="btn small" disabled={checking} onClick={() => void checkNow()}>
+                {checking ? "Checking…" : "Check for Updates"}
+              </button>
+            )}
+          </span>
+        </Row>
+      </Group>
       <span className="mute" style={{ fontSize: 12, lineHeight: 1.5 }}>
         Give Dolly an app and get back a promo film. Dolly explores the app, picks what to say, films it and cuts every format.
       </span>
