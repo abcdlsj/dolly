@@ -8,7 +8,7 @@ import { realClock, type Director } from "./agent/director.ts";
 import { PiDirector } from "./agent/pi.ts";
 import { SimulatedDirector } from "./agent/simulated.ts";
 import { liveShot, shotNumber, Store, type Snapshot } from "./model/store.ts";
-import { channel, dolly, hidePanel, isNative, keyHint, notify, openPanel, piStatus, quit, route, setTrayTitle, simulates, spawnPi } from "./platform.ts";
+import { channel, dolly, hidePanel, isNative, keyHint, notify, openPanel, piStatus, quit, route, setTrayTitle, signalMainReady, simulates, spawnPi } from "./platform.ts";
 import { Film } from "./screens/Film.tsx";
 import { Library } from "./screens/Library.tsx";
 import { NewFilm } from "./screens/NewFilm.tsx";
@@ -202,6 +202,9 @@ function start(): void {
     serve(store, bridge);
     const inbox = (listener: (to: Destination) => void) => bridge.listen((message) => message.kind === "open" && listener(message.to));
     root.render(<StrictMode><StudioProvider studio={store}><App inbox={inbox} /></StudioProvider></StrictMode>);
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => signalMainReady());
+    });
     return;
   }
 

@@ -12,10 +12,12 @@ import (
 // name plus the argument object Tauri's invoke took, so src/platform.ts stays a
 // thin shim and the frontend has no bindings to keep in step.
 type Studio struct {
-	app    *application.App
-	notify *notifications.NotificationService
-	tray   *application.SystemTray
-	agents *agents
+	app           *application.App
+	notify        *notifications.NotificationService
+	tray          *application.SystemTray
+	agents        *agents
+	mainRevealer  *windowRevealer
+	windowConfigs map[string]func()
 
 	// calls folds the dolly calls windows make at the same time; runDolly is
 	// the process behind them, replaceable in tests.
@@ -38,6 +40,9 @@ func (s *Studio) attach(app *application.App, notify *notifications.Notification
 // keychain, pi and the bundled `dolly` all live behind these names.
 func (s *Studio) Invoke(command string, args map[string]any) (any, error) {
 	switch command {
+	case "main_ready":
+		s.mainRevealer.reveal()
+		return nil, nil
 	case "show_window":
 		s.showWindow(text(args, "label"))
 		return nil, nil

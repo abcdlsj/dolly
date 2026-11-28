@@ -70,6 +70,10 @@ export function openPanel(panel: Panel): void {
   else window.open(`#/${panel}`, `dolly-${panel}`, panel === "settings" ? "width=640,height=640" : "width=360,height=520");
 }
 
+export function signalMainReady(): void {
+  if (isNative) void invoke("main_ready").catch(() => {});
+}
+
 export function hidePanel(panel: Panel): void {
   if (isNative) void invoke("hide_window", { label: panel });
 }

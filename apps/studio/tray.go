@@ -1,6 +1,8 @@
 package main
 
 import (
+	"time"
+
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
@@ -12,7 +14,11 @@ func (s *Studio) openTray(icon []byte) {
 	tray.SetTooltip("Dolly")
 
 	menu := s.app.NewMenu()
-	menu.Add("Open Dolly").OnClick(func(*application.Context) { s.showWindow("main") })
+	menu.Add("Open Dolly").OnClick(func(*application.Context) {
+		if !s.mainRevealer.reveal() {
+			s.presentMainWindow(80 * time.Millisecond)
+		}
+	})
 	menu.Add("Quit Dolly").SetAccelerator("CmdOrCtrl+Q").OnClick(func(*application.Context) { s.quit() })
 	tray.SetMenu(menu)
 

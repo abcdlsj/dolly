@@ -7,6 +7,7 @@ package main
 import (
 	"embed"
 	"log"
+	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
@@ -50,12 +51,21 @@ func main() {
 
 	studio.attach(app, notifier)
 	studio.openWindows()
+	studio.mainRevealer = newWindowRevealer(func() {
+		studio.presentMainWindow(120 * time.Millisecond)
+	})
+	defer studio.mainRevealer.stop()
 	studio.openTray(trayIcon)
 
 	go studio.ensureService()
 
+	app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
+		studio.mainRevealer.scheduleFallback(450 * time.Millisecond)
+	})
 	app.Event.OnApplicationEvent(events.Mac.ApplicationShouldHandleReopen, func(*application.ApplicationEvent) {
-		studio.showWindow("main")
+		if !studio.mainRevealer.reveal() {
+			studio.presentMainWindow(100 * time.Millisecond)
+		}
 	})
 
 	if err := app.Run(); err != nil {

@@ -1,6 +1,8 @@
 package main
 
 import (
+	"time"
+
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 )
@@ -10,22 +12,26 @@ import (
 // the menu bar popover.
 func (s *Studio) openWindows() {
 	app := s.app
+	s.windowConfigs = map[string]func(){}
 
-	s.hideOnClose(app.Window.NewWithOptions(application.WebviewWindowOptions{
+	mainWin := app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Name:      "main",
 		Title:     "Dolly",
 		Width:     1280,
 		Height:    800,
 		MinWidth:  900,
 		MinHeight: 600,
+		Hidden:    true,
 		URL:       "/",
 		Mac: application.MacWindow{
 			TitleBar:                application.MacTitleBarHiddenInset,
 			InvisibleTitleBarHeight: 28,
 		},
-	}))
+	})
+	s.hideOnClose(mainWin)
+	s.windowConfigs["main"] = attachWindowWebViewConfig(app, mainWin)
 
-	s.hideOnClose(app.Window.NewWithOptions(application.WebviewWindowOptions{
+	settingsWin := app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Name:          "settings",
 		Title:         "Settings",
 		Width:         580,
@@ -37,9 +43,11 @@ func (s *Studio) openWindows() {
 			TitleBar:                application.MacTitleBarHiddenInset,
 			InvisibleTitleBarHeight: 28,
 		},
-	}))
+	})
+	s.hideOnClose(settingsWin)
+	s.windowConfigs["settings"] = attachWindowWebViewConfig(app, settingsWin)
 
-	s.hideOnClose(app.Window.NewWithOptions(application.WebviewWindowOptions{
+	glanceWin := app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Name:           "glance",
 		Title:          "Dolly",
 		Width:          300,
@@ -50,7 +58,9 @@ func (s *Studio) openWindows() {
 		DisableResize:  true,
 		BackgroundType: application.BackgroundTypeTransparent,
 		URL:            "/#/glance",
-	}))
+	})
+	s.hideOnClose(glanceWin)
+	s.windowConfigs["glance"] = attachWindowWebViewConfig(app, glanceWin)
 
 	tray := app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Name:           "tray",
@@ -65,6 +75,7 @@ func (s *Studio) openWindows() {
 		URL:            "/#/tray",
 	})
 	s.hideOnClose(tray)
+	s.windowConfigs["tray"] = attachWindowWebViewConfig(app, tray)
 	// The menu bar panel goes away as soon as it stops being the front window.
 	tray.RegisterHook(events.Common.WindowLostFocus, func(*application.WindowEvent) {
 		tray.Hide()
@@ -79,7 +90,15 @@ func (s *Studio) hideOnClose(window application.Window) {
 	})
 }
 
+func (s *Studio) presentMainWindow(followUpDelay time.Duration) {
+	s.showWindowWithFollowUp("main", followUpDelay)
+}
+
 func (s *Studio) showWindow(label string) {
+	s.showWindowWithFollowUp(label, 0)
+}
+
+func (s *Studio) showWindowWithFollowUp(label string, followUpDelay time.Duration) {
 	window, ok := s.app.Window.GetByName(label)
 	if !ok || window == nil {
 		return
@@ -87,8 +106,7 @@ func (s *Studio) showWindow(label string) {
 	if label == "glance" {
 		s.placeBottomRight(window)
 	}
-	window.Show()
-	window.Focus()
+	showNativeWindow(window, label, s.windowConfigs[label], followUpDelay)
 }
 
 func (s *Studio) hideWindow(label string) {
