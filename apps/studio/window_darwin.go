@@ -4,9 +4,10 @@ package main
 
 /*
 #cgo CFLAGS: -x objective-c
-#cgo LDFLAGS: -framework Cocoa -framework WebKit
+#cgo LDFLAGS: -framework Cocoa -framework WebKit -framework QuartzCore
 
 #import <Cocoa/Cocoa.h>
+#import <QuartzCore/QuartzCore.h>
 #import <WebKit/WebKit.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
@@ -233,13 +234,62 @@ static int dollyInstallTrafficLightKeeper(NSWindow *window) {
 	}
 	DollyTrafficLightKeeper *existing = objc_getAssociatedObject(window, &dollyTrafficLightKeeperKey);
 	if (existing) {
-		[existing realign:nil];
 		return 1;
 	}
 	DollyTrafficLightKeeper *keeper = [[DollyTrafficLightKeeper alloc] initWithWindow:window];
 	objc_setAssociatedObject(window, &dollyTrafficLightKeeperKey, keeper, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 	[keeper release];
 	return 1;
+}
+
+static NSWindowCollectionBehavior dollyFloatingPanelCollectionBehavior(void) {
+	return NSWindowCollectionBehaviorCanJoinAllSpaces |
+		NSWindowCollectionBehaviorFullScreenAuxiliary |
+		NSWindowCollectionBehaviorStationary |
+		NSWindowCollectionBehaviorIgnoresCycle;
+}
+
+// Configures frameless floating panels (glance, tray) for transparent rounded
+// backing, crisp shadow outline, fullscreen-space overlay, and snap show/hide.
+static int dollyConfigureFramelessPanel(void *nsWindowPtr, double cornerRadius) {
+	if (!nsWindowPtr || ![NSThread isMainThread]) {
+		return 0;
+	}
+	@autoreleasepool {
+		NSWindow *window = (__bridge NSWindow *)nsWindowPtr;
+		if ([window animationBehavior] != NSWindowAnimationBehaviorNone) {
+			[window setAnimationBehavior:NSWindowAnimationBehaviorNone];
+		}
+		if ([window isOpaque]) {
+			[window setOpaque:NO];
+		}
+		[window setBackgroundColor:[NSColor clearColor]];
+		if (![window hasShadow]) {
+			[window setHasShadow:YES];
+		}
+		NSWindowCollectionBehavior desired = dollyFloatingPanelCollectionBehavior();
+		if ([window collectionBehavior] != desired) {
+			[window setCollectionBehavior:desired];
+		}
+		NSView *contentView = [window contentView];
+		if (contentView && cornerRadius > 0.0) {
+			if (![contentView wantsLayer]) {
+				[contentView setWantsLayer:YES];
+			}
+			CALayer *layer = [contentView layer];
+			if (layer) {
+				layer.cornerRadius = (CGFloat)cornerRadius;
+				layer.masksToBounds = YES;
+#if MAC_OS_X_VERSION_MAX_ALLOWED >= 101500
+				if (@available(macOS 10.15, *)) {
+					layer.cornerCurve = kCACornerCurveCircular;
+				}
+#endif
+			}
+		}
+		[window invalidateShadow];
+		return 1;
+	}
 }
 
 static int dollyConfigureNativeWindowWebView(void *nsWindowPtr, int *refreshUnlockedOut, int *overscrollAppliedOut) {
@@ -271,6 +321,10 @@ static void dollyActivateApp(void) {
 	}
 }
 
+static BOOL dollyShouldSkipActivation(BOOL isVisible, BOOL appActive, BOOL winKey) {
+	return !isVisible || (appActive && winKey);
+}
+
 static int dollyActivateWindow(void *nsWindowPtr) {
 	if (!nsWindowPtr || ![NSThread isMainThread]) {
 		return 0;
@@ -278,6 +332,9 @@ static int dollyActivateWindow(void *nsWindowPtr) {
 	@autoreleasepool {
 		NSWindow *window = (__bridge NSWindow *)nsWindowPtr;
 		dollyInstallTrafficLightKeeper(window);
+		if ([window isVisible] && [NSApp isActive] && [window isKeyWindow]) {
+			return 0;
+		}
 		dollyActivateApp();
 		[window makeKeyAndOrderFront:nil];
 		return 1;
@@ -290,7 +347,7 @@ static int dollyActivateWindowIfVisible(void *nsWindowPtr) {
 	}
 	@autoreleasepool {
 		NSWindow *window = (__bridge NSWindow *)nsWindowPtr;
-		if (![window isVisible]) {
+		if (dollyShouldSkipActivation([window isVisible], [NSApp isActive], [window isKeyWindow])) {
 			return 0;
 		}
 		dollyActivateApp();
@@ -442,10 +499,65 @@ static void dollyProbeTrafficLightAlignment(
 		[frameless release];
 	}
 }
+
+static void dollyProbeFramelessPanelConfig(
+	int *okOut,
+	int *animNoneOut,
+	int *hasAllSpacesOut,
+	int *hasFullScreenAuxOut,
+	int *hasStationaryOut,
+	int *hasIgnoresCycleOut,
+	int *opaqueOut,
+	int *hasShadowOut,
+	double *cornerRadiusOut,
+	int *masksToBoundsOut,
+	int *circularCurveOut,
+	int *hiddenActivateOut
+) {
+	@autoreleasepool {
+		NSPanel *panel = [[NSPanel alloc]
+			initWithContentRect:NSMakeRect(0, 0, 300, 190)
+			styleMask:(NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel)
+			backing:NSBackingStoreBuffered
+			defer:NO];
+		[panel setCollectionBehavior:NSWindowCollectionBehaviorFullScreenPrimary];
+		[panel setAnimationBehavior:NSWindowAnimationBehaviorDocumentWindow];
+		[panel setOpaque:YES];
+		[panel setHasShadow:NO];
+
+		*okOut = dollyConfigureFramelessPanel((__bridge void *)panel, 12.0);
+		NSWindowCollectionBehavior cb = [panel collectionBehavior];
+		*animNoneOut = ([panel animationBehavior] == NSWindowAnimationBehaviorNone) ? 1 : 0;
+		*hasAllSpacesOut = ((cb & NSWindowCollectionBehaviorCanJoinAllSpaces) != 0) ? 1 : 0;
+		*hasFullScreenAuxOut = ((cb & NSWindowCollectionBehaviorFullScreenAuxiliary) != 0 &&
+			(cb & NSWindowCollectionBehaviorFullScreenPrimary) == 0) ? 1 : 0;
+		*hasStationaryOut = ((cb & NSWindowCollectionBehaviorStationary) != 0) ? 1 : 0;
+		*hasIgnoresCycleOut = ((cb & NSWindowCollectionBehaviorIgnoresCycle) != 0) ? 1 : 0;
+		*opaqueOut = [panel isOpaque] ? 1 : 0;
+		*hasShadowOut = [panel hasShadow] ? 1 : 0;
+
+		CALayer *layer = [[panel contentView] layer];
+		*cornerRadiusOut = layer ? (double)layer.cornerRadius : -1.0;
+		*masksToBoundsOut = (layer && layer.masksToBounds) ? 1 : 0;
+		*circularCurveOut = 1;
+#if MAC_OS_X_VERSION_MAX_ALLOWED >= 101500
+		if (@available(macOS 10.15, *)) {
+			*circularCurveOut = (layer && [layer.cornerCurve isEqualToString:kCACornerCurveCircular]) ? 1 : 0;
+		}
+#endif
+		*hiddenActivateOut = dollyActivateWindowIfVisible((__bridge void *)panel);
+		[panel release];
+	}
+}
+
+static int dollyProbeShouldSkipActivation(int isVisible, int appActive, int winKey) {
+	return dollyShouldSkipActivation(isVisible != 0, appActive != 0, winKey != 0) ? 1 : 0;
+}
 */
 import "C"
 
 import (
+	"sync"
 	"sync/atomic"
 	"time"
 	"unsafe"
@@ -453,6 +565,13 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 )
+
+func configureFramelessPanel(nativeWindow unsafe.Pointer, cornerRadius float64) bool {
+	if nativeWindow == nil {
+		return false
+	}
+	return C.dollyConfigureFramelessPanel(nativeWindow, C.double(cornerRadius)) != 0
+}
 
 func configureNativeWindowWebView(nativeWindow unsafe.Pointer) (found, refreshUnlocked bool, overscrollApplied int) {
 	if nativeWindow == nil {
@@ -542,19 +661,74 @@ func probeTrafficLightAlignment() trafficLightProbeResult {
 	}
 }
 
-func attachWindowWebViewConfig(app *application.App, window *application.WebviewWindow) func() {
+type framelessPanelProbeResult struct {
+	ok             bool
+	animNone       bool
+	hasAllSpaces   bool
+	hasFullScreen  bool
+	hasStationary  bool
+	hasIgnoreCycle bool
+	opaque         bool
+	hasShadow      bool
+	cornerRadius   float64
+	masksToBounds  bool
+	circularCurve  bool
+	hiddenActivate bool
+}
+
+func probeFramelessPanelConfig() framelessPanelProbeResult {
+	var ok, animNone, allSpaces, fullScreen, stationary, ignoreCycle, opaque, hasShadow, masks, circular, hiddenAct C.int
+	var radius C.double
+	C.dollyProbeFramelessPanelConfig(&ok, &animNone, &allSpaces, &fullScreen, &stationary, &ignoreCycle, &opaque, &hasShadow, &radius, &masks, &circular, &hiddenAct)
+	return framelessPanelProbeResult{
+		ok:             ok != 0,
+		animNone:       animNone != 0,
+		hasAllSpaces:   allSpaces != 0,
+		hasFullScreen:  fullScreen != 0,
+		hasStationary:  stationary != 0,
+		hasIgnoreCycle: ignoreCycle != 0,
+		opaque:         opaque != 0,
+		hasShadow:      hasShadow != 0,
+		cornerRadius:   float64(radius),
+		masksToBounds:  masks != 0,
+		circularCurve:  circular != 0,
+		hiddenActivate: hiddenAct != 0,
+	}
+}
+
+func probeShouldSkipActivation(isVisible, appActive, winKey bool) bool {
+	b2i := func(v bool) C.int {
+		if v {
+			return 1
+		}
+		return 0
+	}
+	return C.dollyProbeShouldSkipActivation(b2i(isVisible), b2i(appActive), b2i(winKey)) != 0
+}
+
+func attachWindowWebViewConfig(app *application.App, window *application.WebviewWindow, framelessCornerRadius float64) func() {
 	var done atomic.Bool
 	applyNow := func() {
-		if done.Load() || window == nil {
+		if window == nil {
 			return
 		}
-		found, _, _ := configureNativeWindowWebView(window.NativeWindow())
+		nw := window.NativeWindow()
+		if nw == nil {
+			return
+		}
+		if framelessCornerRadius > 0 {
+			configureFramelessPanel(nw, framelessCornerRadius)
+		}
+		if done.Load() {
+			return
+		}
+		found, _, _ := configureNativeWindowWebView(nw)
 		if found {
 			done.Store(true)
 		}
 	}
 	tryConfigure := func() {
-		if done.Load() {
+		if done.Load() && framelessCornerRadius <= 0 {
 			return
 		}
 		application.InvokeAsync(applyNow)
@@ -568,33 +742,67 @@ func attachWindowWebViewConfig(app *application.App, window *application.Webview
 	return applyNow
 }
 
+var (
+	windowActivateGenMu sync.Mutex
+	windowActivateGen   = map[string]uint64{}
+)
+
+func nextWindowActivateGen(label string) uint64 {
+	windowActivateGenMu.Lock()
+	defer windowActivateGenMu.Unlock()
+	next := windowActivateGen[label] + 1
+	windowActivateGen[label] = next
+	return next
+}
+
+func isCurrentWindowActivateGen(label string, gen uint64) bool {
+	windowActivateGenMu.Lock()
+	defer windowActivateGenMu.Unlock()
+	return windowActivateGen[label] == gen
+}
+
 func showNativeWindow(window application.Window, label string, ensureConfigured func(), followUpDelay time.Duration) {
 	if window == nil {
 		return
 	}
+	if windowShouldActivateApp(label) {
+		gen := nextWindowActivateGen(label)
+		application.InvokeAsync(func() {
+			if ensureConfigured != nil {
+				ensureConfigured()
+			}
+			window.UnMinimise()
+			window.Show()
+			activateNativeWindow(window.NativeWindow())
+		})
+		if followUpDelay > 0 {
+			time.AfterFunc(followUpDelay, func() {
+				if !isCurrentWindowActivateGen(label, gen) {
+					return
+				}
+				application.InvokeAsync(func() {
+					if !isCurrentWindowActivateGen(label, gen) {
+						return
+					}
+					activateNativeWindowIfVisible(window.NativeWindow())
+				})
+			})
+		}
+		return
+	}
+
 	application.InvokeAsync(func() {
 		if ensureConfigured != nil {
 			ensureConfigured()
 		}
-		if windowShouldActivateApp(label) {
-			window.UnMinimise()
-			window.Show()
-			activateNativeWindow(window.NativeWindow())
-			window.Focus()
+		if !windowShouldFocus(label) {
+			// Order non-activating HUDs (glance) directly without calling window.Show() first.
+			if !orderFrontWithoutActivating(window.NativeWindow()) {
+				window.Show()
+			}
 			return
 		}
 		window.Show()
-		if windowShouldFocus(label) {
-			window.Focus()
-			return
-		}
-		orderFrontWithoutActivating(window.NativeWindow())
+		window.Focus()
 	})
-	if windowShouldActivateApp(label) && followUpDelay > 0 {
-		time.AfterFunc(followUpDelay, func() {
-			application.InvokeAsync(func() {
-				activateNativeWindowIfVisible(window.NativeWindow())
-			})
-		})
-	}
 }

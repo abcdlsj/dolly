@@ -8,7 +8,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
-func attachWindowWebViewConfig(_ *application.App, _ *application.WebviewWindow) func() {
+func attachWindowWebViewConfig(_ *application.App, _ *application.WebviewWindow, _ float64) func() {
 	return func() {}
 }
 

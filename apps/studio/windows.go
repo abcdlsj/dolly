@@ -31,7 +31,7 @@ func (s *Studio) openWindows() {
 		},
 	})
 	s.hideOnClose(mainWin)
-	s.windowConfigs["main"] = attachWindowWebViewConfig(app, mainWin)
+	s.windowConfigs["main"] = attachWindowWebViewConfig(app, mainWin, 0)
 
 	settingsWin := app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Name:          "settings",
@@ -46,7 +46,13 @@ func (s *Studio) openWindows() {
 		},
 	})
 	s.hideOnClose(settingsWin)
-	s.windowConfigs["settings"] = attachWindowWebViewConfig(app, settingsWin)
+	s.windowConfigs["settings"] = attachWindowWebViewConfig(app, settingsWin, 0)
+
+	const floatingPanelCornerRadius = 12
+	floatingPanelBehavior := application.MacWindowCollectionBehaviorCanJoinAllSpaces |
+		application.MacWindowCollectionBehaviorFullScreenAuxiliary |
+		application.MacWindowCollectionBehaviorStationary |
+		application.MacWindowCollectionBehaviorIgnoresCycle
 
 	glanceWin := app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Name:           "glance",
@@ -59,9 +65,20 @@ func (s *Studio) openWindows() {
 		DisableResize:  true,
 		BackgroundType: application.BackgroundTypeTransparent,
 		URL:            "/#/glance",
+		Mac: application.MacWindow{
+			WindowClass: application.MacWindowClassPanel,
+			PanelPreferences: application.MacPanelPreferences{
+				FloatingPanel: true,
+				NonActivating: true,
+			},
+			WindowLevel:        application.MacWindowLevelStatus,
+			CollectionBehavior: floatingPanelBehavior,
+			Backdrop:           application.MacBackdropTransparent,
+			CornerRadius:       floatingPanelCornerRadius,
+		},
 	})
 	s.hideOnClose(glanceWin)
-	s.windowConfigs["glance"] = attachWindowWebViewConfig(app, glanceWin)
+	s.windowConfigs["glance"] = attachWindowWebViewConfig(app, glanceWin, floatingPanelCornerRadius)
 
 	tray := app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Name:           "tray",
@@ -74,9 +91,20 @@ func (s *Studio) openWindows() {
 		DisableResize:  true,
 		BackgroundType: application.BackgroundTypeTransparent,
 		URL:            "/#/tray",
+		Mac: application.MacWindow{
+			WindowClass: application.MacWindowClassPanel,
+			PanelPreferences: application.MacPanelPreferences{
+				FloatingPanel: true,
+				NonActivating: true,
+			},
+			WindowLevel:        application.MacWindowLevelPopUpMenu,
+			CollectionBehavior: floatingPanelBehavior,
+			Backdrop:           application.MacBackdropTransparent,
+			CornerRadius:       floatingPanelCornerRadius,
+		},
 	})
 	s.hideOnClose(tray)
-	s.windowConfigs["tray"] = attachWindowWebViewConfig(app, tray)
+	s.windowConfigs["tray"] = attachWindowWebViewConfig(app, tray, floatingPanelCornerRadius)
 	// The menu bar panel goes away as soon as it stops being the front window.
 	tray.RegisterHook(events.Common.WindowLostFocus, func(*application.WindowEvent) {
 		tray.Hide()
@@ -125,5 +153,10 @@ func (s *Studio) placeBottomRight(window application.Window) {
 	width, height := window.Size()
 	const margin = 20
 	area := screen.WorkArea
-	window.SetPosition(area.X+area.Width-width-margin, area.Y+area.Height-height-margin)
+	targetX := area.X + area.Width - width - margin
+	targetY := area.Y + area.Height - height - margin
+	if curX, curY := window.Position(); curX == targetX && curY == targetY {
+		return
+	}
+	window.SetPosition(targetX, targetY)
 }

@@ -133,3 +133,82 @@ func TestAlignTrafficLightsForCompactCorners(t *testing.T) {
 		t.Fatalf("expected keeper to maintain centerY ~26pt after resize, got %.2f", res.afterResizeCenterY)
 	}
 }
+
+func TestConfigureFramelessPanelAndActivationShortCircuit(t *testing.T) {
+	if configureFramelessPanel(nil, 12) {
+		t.Fatal("expected nil window handle to return false")
+	}
+
+	var res framelessPanelProbeResult
+	runOnMainThread(func() {
+		res = probeFramelessPanelConfig()
+	})
+	if !res.ok {
+		t.Fatal("expected configureFramelessPanel to succeed on NSPanel")
+	}
+	if !res.animNone {
+		t.Fatal("expected frameless panel animationBehavior to be NSWindowAnimationBehaviorNone")
+	}
+	if !res.hasAllSpaces {
+		t.Fatal("expected frameless panel collectionBehavior to include CanJoinAllSpaces")
+	}
+	if !res.hasFullScreen {
+		t.Fatal("expected frameless panel collectionBehavior to include FullScreenAuxiliary without FullScreenPrimary")
+	}
+	if !res.hasStationary {
+		t.Fatal("expected frameless panel collectionBehavior to include Stationary")
+	}
+	if !res.hasIgnoreCycle {
+		t.Fatal("expected frameless panel collectionBehavior to include IgnoresCycle")
+	}
+	if res.opaque {
+		t.Fatal("expected frameless panel opaque == NO")
+	}
+	if !res.hasShadow {
+		t.Fatal("expected frameless panel hasShadow == YES")
+	}
+	if res.cornerRadius != 12.0 {
+		t.Fatalf("expected frameless panel contentView layer cornerRadius == 12, got %.2f", res.cornerRadius)
+	}
+	if !res.masksToBounds {
+		t.Fatal("expected frameless panel contentView layer masksToBounds == YES")
+	}
+	if !res.circularCurve {
+		t.Fatal("expected frameless panel contentView layer cornerCurve == kCACornerCurveCircular")
+	}
+	if res.hiddenActivate {
+		t.Fatal("expected activateNativeWindowIfVisible to short-circuit on hidden window")
+	}
+
+	cases := []struct {
+		name      string
+		isVisible bool
+		appActive bool
+		winKey    bool
+		wantSkip  bool
+	}{
+		{"hidden", false, false, false, true},
+		{"hidden_even_if_active_key", false, true, true, true},
+		{"visible_active_and_key", true, true, true, true},
+		{"visible_inactive_not_key", true, false, false, false},
+		{"visible_inactive_key", true, false, true, false},
+		{"visible_active_not_key", true, true, false, false},
+	}
+	for _, tc := range cases {
+		if got := probeShouldSkipActivation(tc.isVisible, tc.appActive, tc.winKey); got != tc.wantSkip {
+			t.Fatalf("%s: shouldSkipActivation(%v,%v,%v) = %v, want %v", tc.name, tc.isVisible, tc.appActive, tc.winKey, got, tc.wantSkip)
+		}
+	}
+
+	g1 := nextWindowActivateGen("main")
+	if !isCurrentWindowActivateGen("main", g1) {
+		t.Fatal("expected g1 to be current generation")
+	}
+	g2 := nextWindowActivateGen("main")
+	if isCurrentWindowActivateGen("main", g1) {
+		t.Fatal("expected g1 to be superseded by g2")
+	}
+	if !isCurrentWindowActivateGen("main", g2) {
+		t.Fatal("expected g2 to be current generation")
+	}
+}
