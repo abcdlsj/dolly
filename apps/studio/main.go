@@ -19,6 +19,9 @@ import (
 //go:embed all:dist
 var assets embed.FS
 
+// Dolly's mark in one colour, from icons/tray.svg. It is a template image, so
+// macOS tints it to match the menu bar instead of showing the orange app icon.
+//
 //go:embed icons/tray.png
 var trayIcon []byte
 
