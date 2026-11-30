@@ -31,14 +31,15 @@ without stealing focus, so the same run can be cut into a film afterwards.
 ## Install
 
 ```console
-$ ./scripts/install.sh              # needs swift and bun; builds Dolly.app in ~/Applications and signs it
-$ ~/Applications/Dolly.app/Contents/MacOS/dolly service start
-$ ~/Applications/Dolly.app/Contents/MacOS/dolly trust --prompt   # grant it, once
+$ ./scripts/install.sh              # needs swift and bun; builds Dolly.app in /Applications and signs it
+$ /Applications/Dolly.app/Contents/MacOS/dolly service start
+$ /Applications/Dolly.app/Contents/MacOS/dolly trust --prompt   # grant it, once
 ```
 
 The installer signs with an Apple Development identity when one exists, so the
 grant survives rebuilds. Ad-hoc signing works too, but macOS then asks again
-after every rebuild — use `DOLLY_SIGN_IDENTITY` to pin an identity.
+after every rebuild — use `DOLLY_SIGN_IDENTITY` to pin an identity, and
+`DOLLY_INSTALL_DIR` to install somewhere other than `/Applications`.
 
 Screen Recording is checked against the binary itself, so after a rebuild
 `dolly trust --screen` can report `false` while Accessibility still holds.

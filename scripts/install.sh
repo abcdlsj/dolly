@@ -1,12 +1,13 @@
 #!/bin/bash
-# Builds Dolly.app into ~/Applications: the `dolly` CLI (TypeScript, compiled
+# Builds Dolly.app into /Applications: the `dolly` CLI (TypeScript, compiled
 # by bun) next to `dolly-driver` (drivers/macos, Swift), signed with a stable
 # identity so the Accessibility grant survives rebuilds. Falls back to ad-hoc
-# signing, which needs the grant again after every rebuild.
+# signing, which needs the grant again after every rebuild. DOLLY_INSTALL_DIR
+# overrides the destination.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
-target="${DOLLY_INSTALL_DIR:-$HOME/Applications}"
+target="${DOLLY_INSTALL_DIR:-/Applications}"
 app="$target/Dolly.app"
 
 swift build -c release --package-path "$root/drivers/macos"
