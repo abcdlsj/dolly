@@ -106,6 +106,142 @@ static int dollyDisableWebViewOverscroll(WKWebView *webView) {
 	return applied;
 }
 
+static const CGFloat dollyHeaderHeight = 52.0;
+static const CGFloat dollyTrafficLightLeft = 16.0;
+
+// Aligns native traffic lights on Dolly's 52px header axis for titled windows (main & settings)
+// without attaching an NSToolbar (which inflates window corners on macOS 26). Frameless windows
+// (glance, tray) return 0 cleanly.
+static int dollyAlignTrafficLights(NSWindow *window, CGFloat headerHeight, CGFloat leftInset) {
+	if (!window) {
+		return 0;
+	}
+	NSWindowStyleMask mask = [window styleMask];
+	if ((mask & NSWindowStyleMaskTitled) == 0 || (mask & NSWindowStyleMaskFullScreen) != 0) {
+		return 0;
+	}
+	NSButton *closeBtn = [window standardWindowButton:NSWindowCloseButton];
+	NSButton *miniBtn = [window standardWindowButton:NSWindowMiniaturizeButton];
+	NSButton *zoomBtn = [window standardWindowButton:NSWindowZoomButton];
+	if (!closeBtn || !miniBtn || !zoomBtn) {
+		return 0;
+	}
+	NSView *titlebarView = [closeBtn superview];
+	NSView *container = [titlebarView superview];
+	NSView *themeFrame = [container superview];
+	if (!titlebarView || !container || !themeFrame) {
+		return 0;
+	}
+
+	NSRect cFrame = [container frame];
+	NSRect tfBounds = [themeFrame bounds];
+	NSRect closeFrame = [closeBtn frame];
+	if (cFrame.size.height <= 0 || closeFrame.size.height <= 0) {
+		return 0;
+	}
+
+	CGFloat targetH = headerHeight;
+	CGFloat targetOriginY = tfBounds.size.height - targetH;
+	if (fabs(cFrame.origin.y - targetOriginY) > 0.5 || fabs(cFrame.size.height - targetH) > 0.5) {
+		cFrame.origin.y = targetOriginY;
+		cFrame.size.height = targetH;
+		[container setFrame:cFrame];
+	}
+
+	NSRect tbBounds = [titlebarView bounds];
+	CGFloat topInset = floor((headerHeight - closeFrame.size.height) / 2.0 + 0.5);
+	CGFloat targetY = round(tbBounds.size.height - topInset - closeFrame.size.height);
+	CGFloat pitch = [miniBtn frame].origin.x - closeFrame.origin.x;
+	if (pitch <= 0) {
+		pitch = 20.0;
+	}
+	NSButton *buttons[3] = { closeBtn, miniBtn, zoomBtn };
+	for (int i = 0; i < 3; i++) {
+		NSRect bf = [buttons[i] frame];
+		CGFloat targetX = leftInset + pitch * i;
+		if (fabs(bf.origin.x - targetX) > 0.5 || fabs(bf.origin.y - targetY) > 0.5) {
+			bf.origin.x = targetX;
+			bf.origin.y = targetY;
+			[buttons[i] setFrame:bf];
+		}
+	}
+	return 1;
+}
+
+@interface DollyTrafficLightKeeper : NSObject {
+	NSWindow *_window; // non-owning; associated object releases with window
+	BOOL _applying;
+}
+- (instancetype)initWithWindow:(NSWindow *)window;
+@end
+
+@implementation DollyTrafficLightKeeper
+- (instancetype)initWithWindow:(NSWindow *)window {
+	self = [super init];
+	if (self) {
+		_window = window;
+		NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
+		NSArray<NSNotificationName> *names = @[
+			NSWindowDidResizeNotification,
+			NSWindowDidEndLiveResizeNotification,
+			NSWindowDidBecomeKeyNotification,
+			NSWindowDidResignKeyNotification,
+			NSWindowDidExitFullScreenNotification,
+			NSWindowDidDeminiaturizeNotification,
+		];
+		for (NSNotificationName name in names) {
+			[nc addObserver:self selector:@selector(realign:) name:name object:window];
+		}
+		NSView *container = [[[window standardWindowButton:NSWindowCloseButton] superview] superview];
+		if (container) {
+			[container setPostsFrameChangedNotifications:YES];
+			[nc addObserver:self selector:@selector(realign:) name:NSViewFrameDidChangeNotification object:container];
+		}
+		[self realign:nil];
+	}
+	return self;
+}
+
+- (void)dealloc {
+	[[NSNotificationCenter defaultCenter] removeObserver:self];
+	[super dealloc];
+}
+
+- (void)realign:(NSNotification *)note {
+	(void)note;
+	if (_applying) {
+		return;
+	}
+	NSWindow *win = _window;
+	if (!win) {
+		return;
+	}
+	_applying = YES;
+	dollyAlignTrafficLights(win, dollyHeaderHeight, dollyTrafficLightLeft);
+	_applying = NO;
+}
+@end
+
+static char dollyTrafficLightKeeperKey;
+
+static int dollyInstallTrafficLightKeeper(NSWindow *window) {
+	if (!window || ([window styleMask] & NSWindowStyleMaskTitled) == 0) {
+		return 0;
+	}
+	if (![window standardWindowButton:NSWindowCloseButton]) {
+		return 0;
+	}
+	DollyTrafficLightKeeper *existing = objc_getAssociatedObject(window, &dollyTrafficLightKeeperKey);
+	if (existing) {
+		[existing realign:nil];
+		return 1;
+	}
+	DollyTrafficLightKeeper *keeper = [[DollyTrafficLightKeeper alloc] initWithWindow:window];
+	objc_setAssociatedObject(window, &dollyTrafficLightKeeperKey, keeper, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+	[keeper release];
+	return 1;
+}
+
 static int dollyConfigureNativeWindowWebView(void *nsWindowPtr, int *refreshUnlockedOut, int *overscrollAppliedOut) {
 	if (refreshUnlockedOut) *refreshUnlockedOut = 0;
 	if (overscrollAppliedOut) *overscrollAppliedOut = 0;
@@ -114,6 +250,7 @@ static int dollyConfigureNativeWindowWebView(void *nsWindowPtr, int *refreshUnlo
 	}
 	@autoreleasepool {
 		NSWindow *window = (__bridge NSWindow *)nsWindowPtr;
+		dollyInstallTrafficLightKeeper(window);
 		WKWebView *webView = dollyFindWebView(window);
 		if (!webView) {
 			return 0;
@@ -140,6 +277,7 @@ static int dollyActivateWindow(void *nsWindowPtr) {
 	}
 	@autoreleasepool {
 		NSWindow *window = (__bridge NSWindow *)nsWindowPtr;
+		dollyInstallTrafficLightKeeper(window);
 		dollyActivateApp();
 		[window makeKeyAndOrderFront:nil];
 		return 1;
@@ -257,6 +395,53 @@ static void dollyProbeActivationSelectors(int *appRespondsOut, int *winRespondsO
 	*appRespondsOut = hasActivate ? 1 : 0;
 	*winRespondsOut = [[NSWindow class] instancesRespondToSelector:@selector(makeKeyAndOrderFront:)] ? 1 : 0;
 }
+
+static void dollyProbeTrafficLightAlignment(
+	double *centerYOut,
+	double *leftOut,
+	double *containerTopGapOut,
+	double *pitchOut,
+	double *afterResizeCenterYOut,
+	int *titledAlignedOut,
+	int *framelessAlignedOut
+) {
+	@autoreleasepool {
+		NSWindow *w = [[NSWindow alloc]
+			initWithContentRect:NSMakeRect(0, 0, 1280, 800)
+			styleMask:(NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable | NSWindowStyleMaskFullSizeContentView)
+			backing:NSBackingStoreBuffered
+			defer:NO];
+		w.titlebarAppearsTransparent = YES;
+		w.titleVisibility = NSWindowTitleHidden;
+		[w layoutIfNeeded];
+		*titledAlignedOut = dollyInstallTrafficLightKeeper(w);
+		NSButton *closeBtn = [w standardWindowButton:NSWindowCloseButton];
+		NSButton *miniBtn = [w standardWindowButton:NSWindowMiniaturizeButton];
+		NSView *container = [[closeBtn superview] superview];
+		NSView *themeFrame = [container superview];
+		NSRect cFrame = [container frame];
+		NSRect tfBounds = [themeFrame bounds];
+		*containerTopGapOut = (double)(tfBounds.size.height - (cFrame.origin.y + cFrame.size.height));
+		NSRect btnInWin = [closeBtn convertRect:[closeBtn bounds] toView:nil];
+		*centerYOut = (double)(w.frame.size.height - (btnInWin.origin.y + btnInWin.size.height / 2.0));
+		*leftOut = (double)btnInWin.origin.x;
+		*pitchOut = (double)([miniBtn frame].origin.x - [closeBtn frame].origin.x);
+
+		[w setFrame:NSMakeRect(0, 0, 960, 640) display:NO];
+		[w layoutIfNeeded];
+		NSRect afterWin = [closeBtn convertRect:[closeBtn bounds] toView:nil];
+		*afterResizeCenterYOut = (double)(w.frame.size.height - (afterWin.origin.y + afterWin.size.height / 2.0));
+		[w release];
+
+		NSWindow *frameless = [[NSWindow alloc]
+			initWithContentRect:NSMakeRect(0, 0, 300, 190)
+			styleMask:NSWindowStyleMaskBorderless
+			backing:NSBackingStoreBuffered
+			defer:NO];
+		*framelessAlignedOut = dollyInstallTrafficLightKeeper(frameless);
+		[frameless release];
+	}
+}
 */
 import "C"
 
@@ -330,6 +515,31 @@ func probeActivationSelectors() (appResponds, winResponds bool) {
 	var appOK, winOK C.int
 	C.dollyProbeActivationSelectors(&appOK, &winOK)
 	return appOK != 0, winOK != 0
+}
+
+type trafficLightProbeResult struct {
+	centerY            float64
+	left               float64
+	containerTopGap    float64
+	pitch              float64
+	afterResizeCenterY float64
+	titledAligned      bool
+	framelessAligned   bool
+}
+
+func probeTrafficLightAlignment() trafficLightProbeResult {
+	var cy, l, g, p, rcy C.double
+	var titledOK, framelessOK C.int
+	C.dollyProbeTrafficLightAlignment(&cy, &l, &g, &p, &rcy, &titledOK, &framelessOK)
+	return trafficLightProbeResult{
+		centerY:            float64(cy),
+		left:               float64(l),
+		containerTopGap:    float64(g),
+		pitch:              float64(p),
+		afterResizeCenterY: float64(rcy),
+		titledAligned:      titledOK != 0,
+		framelessAligned:   framelessOK != 0,
+	}
 }
 
 func attachWindowWebViewConfig(app *application.App, window *application.WebviewWindow) func() {

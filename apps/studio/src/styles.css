@@ -45,7 +45,7 @@ button { cursor: default; }
   flex: none; height: 52px; display: flex; align-items: center; gap: 12px;
   padding: 0 16px; background: var(--paper); border-bottom: 1px solid var(--hair);
 }
-.toolbar.inset { padding-left: 84px; } /* room for the native window buttons */
+.toolbar.inset { padding-left: 88px; } /* room for the native window buttons on macOS 26 */
 .toolbar .title { font-size: 15px; font-weight: 600; }
 .toolbar .stack { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .toolbar .stack b { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -274,10 +274,23 @@ textarea.underline:focus { border-bottom-color: var(--ink); }
 /* Settings window */
 
 .settings { position: relative; height: 100%; display: flex; background: var(--paper); font-size: 13px; }
-.settings .drag { position: absolute; left: 0; right: 0; top: 0; height: 40px; }
+.settings .drag { position: absolute; left: 0; right: 0; top: 0; height: 52px; }
 
-/* The shell drags a window by this custom property, not by a data attribute. */
+/* The shell drags a window by this custom property, not by a data attribute.
+   Interactive descendants must opt out so clicks and text selection work reliably. */
 [data-drag-region] { --wails-draggable: drag; }
+[data-drag-region] button,
+[data-drag-region] a,
+[data-drag-region] input,
+[data-drag-region] select,
+[data-drag-region] textarea,
+[data-drag-region] label,
+[data-drag-region] [role="button"],
+[data-drag-region] [role="tab"],
+[data-drag-region] [role="tablist"],
+[data-drag-region] [role="radio"],
+[data-drag-region] [role="radiogroup"],
+[data-drag-region] [data-no-drag] { --wails-draggable: no-drag; }
 .settings nav { width: 150px; flex: none; padding: 56px 0 0 24px; display: flex; flex-direction: column; gap: 2px; }
 .settings nav button { height: 28px; padding: 0; border: 0; background: transparent; text-align: left; color: var(--mute); }
 .settings nav button[aria-current="page"] { color: var(--ink); font-weight: 600; }
@@ -302,7 +315,8 @@ input.inline:focus { border-bottom-color: var(--ink); }
 
 /* Welcome */
 
-.welcome-ground { height: 100%; display: flex; align-items: center; justify-content: center; background: var(--ground); }
+.welcome-ground { position: relative; height: 100%; display: flex; align-items: center; justify-content: center; background: var(--ground); }
+.welcome-drag { position: absolute; left: 0; right: 0; top: 0; height: 52px; }
 .welcome { width: 560px; max-width: calc(100vw - 32px); border-radius: 12px; background: var(--paper); box-shadow: 0 0 0 0.5px rgba(0,0,0,0.12), 0 24px 60px rgba(0,0,0,0.12); padding: 48px 48px 28px; display: flex; flex-direction: column; gap: 32px; }
 .welcome-head { display: flex; flex-direction: column; align-items: center; gap: 14px; text-align: center; }
 .welcome-head h1 { margin: 0; font-size: 24px; font-weight: 600; letter-spacing: -0.015em; }

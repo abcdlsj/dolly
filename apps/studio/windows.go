@@ -24,8 +24,10 @@ func (s *Studio) openWindows() {
 		Hidden:    true,
 		URL:       "/",
 		Mac: application.MacWindow{
-			TitleBar:                application.MacTitleBarHiddenInset,
-			InvisibleTitleBarHeight: 28,
+			// Hidden titlebar (no NSToolbar) keeps native macOS 26 corners compact;
+			// window_darwin.go aligns traffic lights on the 52px toolbar axis while CSS
+			// --wails-draggable handles dragging without intercepting buttons.
+			TitleBar: application.MacTitleBarHidden,
 		},
 	})
 	s.hideOnClose(mainWin)
@@ -40,8 +42,7 @@ func (s *Studio) openWindows() {
 		DisableResize: true,
 		URL:           "/#/settings",
 		Mac: application.MacWindow{
-			TitleBar:                application.MacTitleBarHiddenInset,
-			InvisibleTitleBarHeight: 28,
+			TitleBar: application.MacTitleBarHidden,
 		},
 	})
 	s.hideOnClose(settingsWin)

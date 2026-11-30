@@ -105,3 +105,31 @@ func TestActivateNativeWindowSafetyAndSelectors(t *testing.T) {
 		t.Fatal("expected NSWindow to respond to makeKeyAndOrderFront:")
 	}
 }
+
+func TestAlignTrafficLightsForCompactCorners(t *testing.T) {
+	var res trafficLightProbeResult
+	runOnMainThread(func() {
+		res = probeTrafficLightAlignment()
+	})
+	if !res.titledAligned {
+		t.Fatal("expected traffic light keeper installation to succeed on titled window")
+	}
+	if res.framelessAligned {
+		t.Fatal("expected frameless windows (glance/tray) to skip traffic light keeper")
+	}
+	if res.containerTopGap < -0.5 || res.containerTopGap > 0.5 {
+		t.Fatalf("expected titlebar container flush with window top (gap=0), got %.2f", res.containerTopGap)
+	}
+	if res.centerY < 25.0 || res.centerY > 27.0 {
+		t.Fatalf("expected traffic lights centered on 52px header (~26pt), got %.2f", res.centerY)
+	}
+	if res.left < 15.5 || res.left > 16.5 {
+		t.Fatalf("expected traffic lights left inset ~16pt, got %.2f", res.left)
+	}
+	if res.pitch < 19.0 || res.pitch > 25.0 {
+		t.Fatalf("expected native traffic light pitch (20-23pt), got %.2f", res.pitch)
+	}
+	if res.afterResizeCenterY < 25.0 || res.afterResizeCenterY > 27.0 {
+		t.Fatalf("expected keeper to maintain centerY ~26pt after resize, got %.2f", res.afterResizeCenterY)
+	}
+}
