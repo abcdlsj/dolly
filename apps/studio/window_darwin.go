@@ -126,13 +126,21 @@ static int dollyConfigureNativeWindowWebView(void *nsWindowPtr, int *refreshUnlo
 	}
 }
 
+static void dollyActivateApp(void) {
+	if ([NSApp respondsToSelector:@selector(activate)]) {
+		[NSApp activate];
+	} else {
+		[NSApp activateIgnoringOtherApps:YES];
+	}
+}
+
 static int dollyActivateWindow(void *nsWindowPtr) {
 	if (!nsWindowPtr || ![NSThread isMainThread]) {
 		return 0;
 	}
 	@autoreleasepool {
 		NSWindow *window = (__bridge NSWindow *)nsWindowPtr;
-		[NSApp activateIgnoringOtherApps:YES];
+		dollyActivateApp();
 		[window makeKeyAndOrderFront:nil];
 		return 1;
 	}
@@ -147,7 +155,7 @@ static int dollyActivateWindowIfVisible(void *nsWindowPtr) {
 		if (![window isVisible]) {
 			return 0;
 		}
-		[NSApp activateIgnoringOtherApps:YES];
+		dollyActivateApp();
 		[window makeKeyAndOrderFront:nil];
 		return 1;
 	}
@@ -244,7 +252,9 @@ static void dollyProbeWebViewOverscrollDisable(
 }
 
 static void dollyProbeActivationSelectors(int *appRespondsOut, int *winRespondsOut) {
-	*appRespondsOut = [[NSApplication class] instancesRespondToSelector:@selector(activateIgnoringOtherApps:)] ? 1 : 0;
+	BOOL hasActivate = [[NSApplication class] instancesRespondToSelector:@selector(activate)] ||
+		[[NSApplication class] instancesRespondToSelector:@selector(activateIgnoringOtherApps:)];
+	*appRespondsOut = hasActivate ? 1 : 0;
 	*winRespondsOut = [[NSWindow class] instancesRespondToSelector:@selector(makeKeyAndOrderFront:)] ? 1 : 0;
 }
 */
